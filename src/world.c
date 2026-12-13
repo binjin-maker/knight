@@ -407,10 +407,13 @@ static void populate_room(int i) {
         prop_add(PR_DECOR, G_CANDLE, (Vector2){c.x - 48, c.y - 30}, i, 0);
         prop_add(PR_DECOR, G_CANDLE, (Vector2){c.x + 48, c.y - 30}, i, 0);
         int disc = buff_has(B_HAGGLE) ? 70 : 100;
+        int ws[2] = {roll_weapon(G.area, 1), roll_weapon(G.area, 1)};
+        float w0 = SPR[WDEF[ws[0]].spr].w, w1 = SPR[WDEF[ws[1]].spr].w;
+        float xs[2] = {c.x - 4 - w1 - 6 - w0 / 2.f, c.x - 4 - w1 / 2.f};
+        if (xs[0] > c.x - 42) { xs[0] = c.x - 42; xs[1] = c.x - 14; }
         for (int k = 0; k < 2; k++) {
-            int w = roll_weapon(G.area, 1);
-            int price = (12 + WDEF[w].rar * 14 + G.area * 6) * disc / 100;
-            fw_drop(w, (Vector2){c.x - 42 + k * 28, c.y + 4}, price);
+            int price = (12 + WDEF[ws[k]].rar * 14 + G.area * 6) * disc / 100;
+            fw_drop(ws[k], (Vector2){roundf(xs[k]), c.y + 4}, price);
         }
         int pk = rand() % 2 ? PK_HP_L : PK_MIX;
         int pks[2] = {pk, PK_EN_L};

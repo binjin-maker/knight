@@ -106,7 +106,7 @@ static const ArmDef ARMS[] = {
     {36, "Pulse Rifle", CR(200, 204, 216), 4, -6, 0},
     {37, "Railgun", CR(216, 168, 168), 4, -6, 0},
     {38, "Laser Pistol", CR(0, 0, 0), 0, -3, AR_NOHAND | AR_MOUNT},
-    {39, "Gatling Gun", CR(0, 0, 0), 0, -10, AR_NOHAND | AR_MOUNT},
+    {39, "Minigun", CR(0, 0, 0), 0, -10, AR_NOHAND | AR_MOUNT},
     {41, "Frost Hammer", CR(238, 242, 255), 11, -13, 0},
     {42, "Reaper's Scythe", CR(232, 224, 208), 9, -13, 0},
     {43, "Sun Scepter", CR(200, 160, 112), 10, -12, 0},

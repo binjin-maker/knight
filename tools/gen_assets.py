@@ -2803,14 +2803,25 @@ DEF_SFX = {"pistol": "shot_light", "smg": "shot_smg", "rifle": "shot_mid", "shot
 SFX_IDS = ["shot_light", "shot_light2", "shot_mid", "shot_mid2", "shot_heavy", "shot_smg", "shotgun", "shotgun2", "laser_s", "laser_s2",
            "laser_m", "laser_b", "beam", "magic", "magic2", "zap", "rocket", "cannon", "swing", "swing2", "swing_heavy", "stab", "bonk", "bow"]
 
+import sys as _sys
+_sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from wa_designs import render_weapon as _smith
+
 wsprites = []
+_seen = {}
 for i, w in enumerate(WEAPONS):
     r = rng_for("wpn" + w["name"])
     cls = w["cls"]
-    if w.get("art") and cls in ("special_gun", "special_melee", "laser"):
+    _res = _smith(w)
+    if _res is not None:
+        im, grip, muz = _res
+        _key = im.tobytes() + bytes(im.size)
+        if _key in _seen: print("WARNING: identical weapon art:", w["name"], "==", _seen[_key])
+        _seen[_key] = w["name"]
+    elif w.get("art") and cls in ("special_gun", "special_melee", "laser"):
         im, grip, muz = draw_special(w, r)
     elif cls in ("pistol", "smg", "rifle", "shotgun", "sniper", "mg", "blaster", "laser", "launcher", "special_gun"):
-        im, grip, muz = draw_gun(w, r)
+        print("WARNING: no smithed design for", w["name"]); im, grip, muz = draw_gun(w, r)
     elif cls == "staff":
         im, grip, muz = draw_staff(w, r)
     elif cls in ("sword", "spear", "axe", "hammer", "dagger", "fist", "special_melee"):

@@ -78,8 +78,9 @@ static void weapon_panel(float x, float y) {
     const WeaponDef *w = &WDEF[wid];
     panel(x, y, 96, 34, UI_BG, UI_BD);
     const SprRect *s = &SPR[w->spr];
-    float sc = s->w > 22 ? 1.f : 2.f;
-    spr_ui_scaled(w->spr, x + 30 - s->w * sc / 2, y + 13 - s->h * sc / 2, sc, WHITE);
+    float sc = (s->w <= 26 && s->h <= 11) ? 2.f : 1.f;
+    float iy = s->h > 20 ? y + 11 : y + 12;
+    spr_ui_scaled(w->spr, x + 30 - s->w * sc / 2, iy - s->h * sc / 2, sc, WHITE);
     text(w->name, x + 4, y + 23, 10, rarity_col(w->rar));
     char b[16];
     snprintf(b, sizeof b, "%d", w->cost);
@@ -89,7 +90,8 @@ static void weapon_panel(float x, float y) {
         int w2 = P.wpn[(P.wcur + 1) % P.wcount];
         const SprRect *s2 = &SPR[WDEF[w2].spr];
         panel(x + 54, y - 18, 42, 16, UI_BG, UI_BD);
-        spr_ui(WDEF[w2].spr, x + 75 - s2->w / 2.f, y - 10 - s2->h / 2.f, rgba(255, 255, 255, 200));
+        float s2c = fminf(1.f, fminf(36.f / s2->w, 14.f / s2->h));
+        spr_ui_scaled(WDEF[w2].spr, x + 77 - s2->w * s2c / 2.f, y - 10 - s2->h * s2c / 2.f, s2c, rgba(255, 255, 255, 200));
         text("Q", x + 56, y - 16, 10, UI_DIM);
     }
 }
@@ -552,7 +554,7 @@ void ui_codex(void) {
             if (hv) hov = i;
             DrawRectangle((int)x, (int)y, cell - 2, 20, hv ? rgba(70, 56, 96, 255) : rgba(36, 28, 50, 255));
             const SprRect *s = &SPR[WDEF[i].spr];
-            float sc = s->w > cell - 4 ? (cell - 4.f) / s->w : 1.f;
+            float sc = fminf(1.f, fminf((cell - 4.f) / s->w, 17.f / s->h));
             float sx = x + (cell - 2) / 2.f - s->w * sc / 2, sy = y + 10 - s->h * sc / 2;
             if (weapon_is_found(i)) {
                 spr_ui_scaled(WDEF[i].spr, sx, sy, sc, WHITE);

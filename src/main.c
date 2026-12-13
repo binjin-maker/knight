@@ -499,6 +499,7 @@ int main(void) {
                 for (int i = 0; i < G.nrooms; i++) if (rooms[i].type == rt) { P.pos = room_center(i); P.pos.y += 34; break; }
             }
             if (getenv("KS_WEAPON") && *getenv("KS_WEAPON")) { P.wpn[0] = weapon_by_name(getenv("KS_WEAPON")); P.energy = P.energyMax = 9999; }
+            P.invT = 0;
             if (strstr(testMode, "fire")) testFire = true;
             if (strstr(testMode, "buff")) buff_pick_roll();
             if (strstr(testMode, "pause")) G.paused = true;
