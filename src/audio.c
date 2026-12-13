@@ -16,28 +16,38 @@
 
 INCBIN(mu_title, "res/music/title.ogg")
 INCBIN(mu_lobby, "res/music/lobby.ogg")
-INCBIN(mu_forest, "res/music/forest.ogg")
-INCBIN(mu_ice, "res/music/ice.ogg")
-INCBIN(mu_crypt, "res/music/crypt.ogg")
-INCBIN(mu_desert, "res/music/desert.ogg")
-INCBIN(mu_swamp, "res/music/swamp.ogg")
-INCBIN(mu_volcano, "res/music/volcano.ogg")
-INCBIN(mu_castle, "res/music/castle.ogg")
-INCBIN(mu_lab, "res/music/lab.ogg")
-INCBIN(mu_alt1, "res/music/alt1.ogg")
-INCBIN(mu_alt2, "res/music/alt2.ogg")
-INCBIN(mu_alt3, "res/music/alt3.ogg")
+INCBIN(mu_forest_a, "res/music/forest_a.ogg")
+INCBIN(mu_forest_b, "res/music/forest_b.ogg")
+INCBIN(mu_forest_c, "res/music/forest_c.ogg")
+INCBIN(mu_ice_a, "res/music/ice_a.ogg")
+INCBIN(mu_ice_b, "res/music/ice_b.ogg")
+INCBIN(mu_ice_c, "res/music/ice_c.ogg")
+INCBIN(mu_crypt_a, "res/music/crypt_a.ogg")
+INCBIN(mu_crypt_b, "res/music/crypt_b.ogg")
+INCBIN(mu_crypt_c, "res/music/crypt_c.ogg")
+INCBIN(mu_desert_a, "res/music/desert_a.ogg")
+INCBIN(mu_desert_b, "res/music/desert_b.ogg")
+INCBIN(mu_desert_c, "res/music/desert_c.ogg")
+INCBIN(mu_swamp_a, "res/music/swamp_a.ogg")
+INCBIN(mu_swamp_b, "res/music/swamp_b.ogg")
+INCBIN(mu_swamp_c, "res/music/swamp_c.ogg")
+INCBIN(mu_volcano_a, "res/music/volcano_a.ogg")
+INCBIN(mu_volcano_b, "res/music/volcano_b.ogg")
+INCBIN(mu_volcano_c, "res/music/volcano_c.ogg")
+INCBIN(mu_castle_a, "res/music/castle_a.ogg")
+INCBIN(mu_castle_b, "res/music/castle_b.ogg")
+INCBIN(mu_castle_c, "res/music/castle_c.ogg")
+INCBIN(mu_lab_a, "res/music/lab_a.ogg")
+INCBIN(mu_lab_b, "res/music/lab_b.ogg")
+INCBIN(mu_lab_c, "res/music/lab_c.ogg")
 INCBIN(mu_boss1, "res/music/boss1.ogg")
 INCBIN(mu_boss2, "res/music/boss2.ogg")
 INCBIN(mu_boss3, "res/music/boss3.ogg")
 INCBIN(mu_boss3b, "res/music/boss3b.ogg")
 INCBIN(mu_ending, "res/music/ending.ogg")
 
-static const unsigned char *const MD[MU_COUNT] = {mu_title, mu_lobby, mu_forest, mu_ice, mu_crypt, mu_desert, mu_swamp, mu_volcano, mu_castle,
-                                                  mu_lab, mu_alt1, mu_alt2, mu_alt3, mu_boss1, mu_boss2, mu_boss3, mu_boss3b, mu_ending};
-static const unsigned char *const ME[MU_COUNT] = {mu_title_end, mu_lobby_end, mu_forest_end, mu_ice_end, mu_crypt_end, mu_desert_end,
-                                                  mu_swamp_end, mu_volcano_end, mu_castle_end, mu_lab_end, mu_alt1_end, mu_alt2_end,
-                                                  mu_alt3_end, mu_boss1_end, mu_boss2_end, mu_boss3_end, mu_boss3b_end, mu_ending_end};
+static const unsigned char *const MD[MU_COUNT] = {mu_title, mu_lobby, mu_forest_a, mu_forest_b, mu_forest_c, mu_ice_a, mu_ice_b, mu_ice_c, mu_crypt_a, mu_crypt_b, mu_crypt_c, mu_desert_a, mu_desert_b, mu_desert_c, mu_swamp_a, mu_swamp_b, mu_swamp_c, mu_volcano_a, mu_volcano_b, mu_volcano_c, mu_castle_a, mu_castle_b, mu_castle_c, mu_lab_a, mu_lab_b, mu_lab_c, mu_boss1, mu_boss2, mu_boss3, mu_boss3b, mu_ending};
+static const unsigned char *const ME[MU_COUNT] = {mu_title_end, mu_lobby_end, mu_forest_a_end, mu_forest_b_end, mu_forest_c_end, mu_ice_a_end, mu_ice_b_end, mu_ice_c_end, mu_crypt_a_end, mu_crypt_b_end, mu_crypt_c_end, mu_desert_a_end, mu_desert_b_end, mu_desert_c_end, mu_swamp_a_end, mu_swamp_b_end, mu_swamp_c_end, mu_volcano_a_end, mu_volcano_b_end, mu_volcano_c_end, mu_castle_a_end, mu_castle_b_end, mu_castle_c_end, mu_lab_a_end, mu_lab_b_end, mu_lab_c_end, mu_boss1_end, mu_boss2_end, mu_boss3_end, mu_boss3b_end, mu_ending_end};
 static const unsigned char *const SD_[S_COUNT] = {
 #define X(n) sfxd_##n,
 #include "sfx_list.h"
@@ -88,6 +98,7 @@ void audio_init(void) {
         mus[i] = LoadMusicStreamFromMemory(".ogg", MD[i], (int)(ME[i] - MD[i]));
         musOK[i] = IsMusicValid(mus[i]);
         if (musOK[i]) mus[i].looping = i != MU_ENDING;
+        if (getenv("KS_DBG")) fprintf(stderr, "music %d ok=%d len=%.1fs\n", i, musOK[i], musOK[i] ? GetMusicTimeLength(mus[i]) : 0.f);
     }
     SetAudioStreamBufferSizeDefault(2048);
 }

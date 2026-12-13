@@ -101,7 +101,7 @@ static void boss_death(Enemy *e) {
     coins_burst(e->pos, 14 + G.area * 6);
     energy_burst(e->pos, 10);
     pickup_add(PK_HP_L, (Vector2){e->pos.x + 10, e->pos.y}, 0);
-    music_play(curBiome + MU_FOREST, 2.0f);
+    music_play(MU_TRACK(curBiome, (G.musShift[G.area] + G.level + 1) % 3), 2.0f);
     sfx(S_fanfare, 0.7f, 1.f);
     ui_banner("GUARDIAN DEFEATED", "a portal has opened");
     G.bossIdx = -1;

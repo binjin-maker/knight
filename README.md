@@ -51,13 +51,49 @@ Saves live in `%APPDATA%\Knightshade\save.txt`.
 
 ## Music and sound
 
-All free-use (CC0) game music and sounds:
+Every variant of every section has its own 3-track playlist; each floor plays a different one (order shuffles per run), and guardians have their own themes. All tracks are free-use from OpenGameArt — CC0 unless marked **CC-BY** (credited here as the license asks).
 
-- [Juhani Junkala (SubspaceAudio)](https://opengameart.org/users/subspaceaudio): *Retro Game Music Pack* (title, Verdant Ruins, area 2 and 3 tracks, ending), *Chiptune Adventures* (hall, Toxic Mire, area 1 track, area 1 guardian) and *The Essential Retro Video Game Sound Effects Collection* (all sound effects)
-- [MintoDog](https://opengameart.org/content/8bit-action-boss-battle): *8bit Action Boss Battle* and its *Climax* version (area 3 guardians, which switch to the climax when enraged)
+**Verdant Ruins (tribal jungle)**
+- *Bamboo Blitz* — [Tsorthan Grove](https://opengameart.org/content/bamboo-blitz)
+- *Junglexcessive* — [Tozan](https://opengameart.org/content/junglexcessive)
+- *Tribal* — [Of Far Different Nature](https://opengameart.org/content/tribal)
+
+**Frostbite Caverns (arctic)**
+- *Fields of Ice* — [Jonathan So](https://opengameart.org/content/fields-of-ice)
+- *8 bit lofi - Ice Cave* — [TAD](https://opengameart.org/content/8-bit-lofi-ice-cave)
+- *A Night on the Ice* — [Umplix](https://opengameart.org/content/a-night-on-the-ice)
+
+**Sunken Crypt (haunted)**
+- *Spooky Dungeon* — [Memoraphile / You're Perfect Studio](https://opengameart.org/content/spooky-dungeon)
+- *Zelda-like Dungeon theme* — [genderfreak](https://opengameart.org/node/165776)
+- *Haunting Chiptune Loop [Void Estate]* — [Zane Little Music](https://opengameart.org/node/153209)
+
+**Sandscour Tomb (desert)**
+- *Desert Theme* — [Wolfgang_](https://opengameart.org/users/wolfgang)
+- *Suez Crisis* — [Spring Spring](https://opengameart.org/content/suez-crisis)
+- *Desert Loop* — [iamoneabe](https://opengameart.org/content/desert-loop)
+
+**Toxic Mire (swamp)**
+- *Alien Swamp* — [Spring Spring](https://opengameart.org/content/alien-swamp) (**CC-BY 3.0**)
+- *Sewer Tunnel II* — [Tozan](https://opengameart.org/content/sewer-tunnel-ii)
+- *Mysterious Sewer* — [smark](https://opengameart.org/content/mysterious-sewer)
+
+**Ember Depths (volcano)**
+- *Fire Level (VRC6 Rearrange)* — [Spring Spring](https://opengameart.org/content/fire-level)
+- *Lava Area Theme* — [Wolfgang_](https://opengameart.org/content/lava-area-theme) (**CC-BY 4.0**)
+- *Lava Cube* — [ThorneStarr](https://opengameart.org/content/lava-cube) (**CC-BY 3.0**)
+
+**Iron Citadel (castle)**
+- *8-bit Haunted House Theme* — [Wolfgang_](https://opengameart.org/node/126767)
+- *Medieval: Battle* — [RandomMind](https://opengameart.org/content/medieval-battle)
+- *[Chiptune] Medieval: The Bard's Tale* — [RandomMind](https://opengameart.org/content/chiptune-medieval-the-bards-tale)
+
+**Neon Laboratory (sci-fi)**
+- *2D Metroid-like or shooter music* — [StormKMD](https://opengameart.org/content/2d-metroid-like-or-shooter-music)
+- *Experiment G* (T & T Free Cyberpunk Pack) — [tricksntraps](https://opengameart.org/content/t-t-free-cyberpunk-pack)
+- *Space City* — [MintoDog](https://opengameart.org/node/169155)
+
+**Everything else**
+- [Juhani Junkala (SubspaceAudio)](https://opengameart.org/users/subspaceaudio): *Retro Game Music Pack* (title, ending), *Chiptune Adventures* (hall, area 1 guardians) and *The Essential Retro Video Game Sound Effects Collection* (all sound effects)
 - [HydroGene](https://opengameart.org/content/zelda-style-8-bit-boss-theme): *Zelda Style 8-bit Boss Theme* (area 2 guardians)
-- [Jonathan So](https://opengameart.org/content/fields-of-ice): *Fields of Ice* (Frostbite Caverns)
-- [Memoraphile / You're Perfect Studio](https://opengameart.org/content/spooky-dungeon): *Spooky Dungeon* (Sunken Crypt)
-- [Wolfgang_](https://opengameart.org/users/wolfgang): *8-bit Haunted House Theme* (Iron Citadel) and *Desert Theme* (Sandscour Tomb)
-- [Spring Spring](https://opengameart.org/content/fire-level): *Fire Level (VRC6 Rearrange)* (Ember Depths)
-- [StormKMD](https://opengameart.org/content/2d-metroid-like-or-shooter-music): *2D Metroid-like or shooter music* (Neon Laboratory)
+- [MintoDog](https://opengameart.org/content/8bit-action-boss-battle): *8bit Action Boss Battle* and its *Climax* version (area 3 guardians, which switch to the climax when enraged)

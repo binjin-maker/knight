@@ -10,7 +10,7 @@
 #include "assets_gen.h"
 #include "weapons_gen.h"
 
-#define GAME_VERSION "1.0.2"
+#define GAME_VERSION "1.0.3"
 #define TILE 16
 #define MAP_W 176
 #define MAP_H 176
@@ -203,7 +203,7 @@ typedef struct {
     int state;
     bool paused;
     int menuSel, menuPage;
-    int area, level, biome[3];
+    int area, level, biome[3], musShift[3];
     float runTime, levelT, fade, fadeDir;
     int fadeAction;
     int kills, bossKills, chestsOpened;
@@ -451,8 +451,8 @@ enum {
 #undef X
     S_COUNT
 };
-enum { MU_TITLE, MU_LOBBY, MU_FOREST, MU_ICE, MU_CRYPT, MU_DESERT, MU_SWAMP, MU_VOLCANO, MU_CASTLE, MU_LAB, MU_ALT1, MU_ALT2, MU_ALT3,
-       MU_BOSS1, MU_BOSS2, MU_BOSS3, MU_BOSS3B, MU_ENDING, MU_COUNT };
+enum { MU_TITLE, MU_LOBBY, MU_BIOME, MU_BOSS1 = MU_BIOME + 24, MU_BOSS2, MU_BOSS3, MU_BOSS3B, MU_ENDING, MU_COUNT };
+#define MU_TRACK(b, k) (MU_BIOME + (b) * 3 + (k))
 void audio_init(void);
 void sfx(int id, float vol, float pitch);
 void sfx_at(int id, Vector2 p, float vol, float pitch);

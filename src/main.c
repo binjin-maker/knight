@@ -38,9 +38,7 @@ const char *upd_status_text(Color *c) {
 }
 
 static void pick_music(void) {
-    if (G.level == 4) music_play(MU_FOREST + curBiome, 1.5f);
-    else if (G.level % 2 == 0) music_play(MU_FOREST + curBiome, 1.5f);
-    else music_play(MU_ALT1 + G.area, 1.5f);
+    music_play(MU_TRACK(curBiome, (G.musShift[G.area] + G.level) % 3), 1.5f);
 }
 
 static void level_banner(void) {
@@ -64,6 +62,7 @@ void game_start_run(void) {
     G.biome[0] = rand() % 2;
     G.biome[1] = 2 + rand() % 3;
     G.biome[2] = 5 + rand() % 3;
+    for (int a = 0; a < 3; a++) G.musShift[a] = rand() % 3;
     player_reset(SD.hero, false);
     world_gen(0, 0);
     G.state = ST_PLAY;
