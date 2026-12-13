@@ -1747,6 +1747,78 @@ def shadow(w, h):
     return im
 group("SHADOW", [shadow(10, 4), shadow(14, 5), shadow(24, 7), shadow(34, 9)])
 
+# ---------------------------------------------------------------- muzzle flashes, loot room dressing
+def flash_sprite(L, S, A, seed, wide=False):
+    from PIL import ImageDraw
+    r = rng_for(f"flash{L}{S}{seed}")
+    H = 2 * S + 3
+    W = L + 2
+    im = new(W, H); d = ImageDraw.Draw(im)
+    oy = H // 2
+    tris = [[(0, oy - A), (0, oy + A), (L, oy + r.choice([-0.5, 0, 0.5]))]]
+    for sgn in (-1, 1):
+        ang = sgn * r.uniform(0.62, 0.85)
+        ln = S * r.uniform(1.05, 1.3)
+        tris.append([(0, oy - 1), (0, oy + 1), (math.cos(ang) * ln, oy + math.sin(ang) * ln)])
+        if wide:
+            ang2 = sgn * r.uniform(1.15, 1.35)
+            tris.append([(0, oy - 1), (0, oy + 1), (math.cos(ang2) * ln * 0.7, oy + math.sin(ang2) * ln * 0.7)])
+    for sc, col in ((1.0, hx("d8401a")), (0.84, hx("ff8a24")), (0.62, hx("ffe060")), (0.36, hx("fffbe8"))):
+        for t in tris:
+            d.polygon([(x * sc, oy + (y - oy) * sc) for x, y in t], fill=col)
+    d.rectangle([0, oy - 1, 1, oy + 1], fill=hx("fffbe8"))
+    return im
+
+def star_sprite(n):
+    im = new(n, n); p = im.load(); c = (n - 1) / 2
+    for y in range(n):
+        for x in range(n):
+            dx, dy = abs(x - c), abs(y - c)
+            if (dx <= 0.6 and dy <= c) or (dy <= 0.6 and dx <= c) or (dx + dy <= c * 0.55):
+                p[x, y] = (255, 255, 255, 255)
+    return im
+
+group("MUZZLE", [flash_sprite(7, 4, 2, 0), flash_sprite(7, 4, 2, 1), flash_sprite(11, 5, 2, 0), flash_sprite(11, 5, 2, 1),
+                 flash_sprite(13, 7, 3, 0, True), flash_sprite(13, 7, 3, 1, True)], 0, None)
+for i in range(6):
+    nm, im, px, py = sprites[groups["MUZZLE"][0] + i]
+    sprites[groups["MUZZLE"][0] + i] = (nm, im, 0, im.height // 2)
+group("STAR", [star_sprite(7), star_sprite(11)])
+
+def rug(main, trim, dark, seed):
+    W, H = 48, 32
+    im = new(W, H); p = im.load(); r = rng_for(seed)
+    for y in range(H):
+        for x in range(W):
+            edge = min(x, y, W - 1 - x, H - 1 - y)
+            if edge == 0: c = dark
+            elif edge <= 2: c = trim if (x + y) % 4 else lift(trim, -30)
+            elif edge == 3: c = dark
+            else:
+                c = main
+                cx, cy = abs(x - W / 2 + 0.5), abs(y - H / 2 + 0.5)
+                if abs(cx * 0.6 + cy - 8) < 0.8: c = trim
+                elif cx * 0.6 + cy < 3: c = lift(trim, 20)
+                elif (x // 4 + y // 4) % 2 == 0: c = lift(main, -12)
+            p[x, y] = c
+    for k in range(0, W, 4):
+        p[k, 0] = (0, 0, 0, 0); p[k, H - 1] = (0, 0, 0, 0)
+    return im
+group("RUG", [rug(hx("8e2433"), hx("e8b84a"), hx("4a1018"), "rugA"), rug(hx("2f6a4a"), hx("e8d27a"), hx("173826"), "rugB"),
+              rug(hx("3a3a6e"), hx("c8c8e8"), hx("1c1c38"), "rugC")], 0, 0)
+
+def goldpile(v):
+    rows = [["....yy....", "..yyYyy...", ".yYyyyYy..", "yyyyYyyyyy", "oyyyyyyyyo"], [".yy..", "yYyy.", "yyyYy", "oyyyo"]][v]
+    return outline(ascii_img(rows, {"y": hx("f0c040"), "Y": hx("fff0a0"), "o": hx("b8862a")}))
+group("GOLDPILE", [goldpile(0), goldpile(1)], "bc")
+
+def candelabra(f):
+    fl = hx("ffd84a") if f == 0 else hx("ffb030")
+    rows = [".f.f.f.", ".w.w.w.", ".g.g.g.", ".ggggg.", "...g...", "...g...", "...g...", "..ggg..", ".ggggg."]
+    rows[0] = rows[0] if f == 0 else "f..f..f"[:7]
+    return outline(ascii_img(rows, {"f": fl, "w": hx("f4f0e0"), "g": hx("c8a040")}))
+group("CANDLE", [candelabra(0), candelabra(1)], "bc")
+
 # ---------------------------------------------------------------- logo
 FONT5 = {
     "A": [".xxx.", "x...x", "xxxxx", "x...x", "x...x"], "B": ["xxxx.", "x...x", "xxxx.", "x...x", "xxxx."], "C": [".xxxx", "x....", "x....", "x....", ".xxxx"],

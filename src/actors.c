@@ -49,7 +49,7 @@ const EnemyDef EDEF[] = {
     {"Sentry Bot", ES_ROBOT, 24, 38, AI_SHOOT, A_BURST, 0.55f, 120, 1, 0, 6, 0, S_die_bot, CR(80, 230, 255), 0, 3},
     {"Laser Bot", ES_ROBOT_RED, 22, 34, AI_SNIPER, A_SNIPE, 0.35f, 300, 2, 0, 6, 0, S_die_bot, CR(255, 80, 80), 0, 3},
     {"Hover Drone", ES_DRONE, 16, 60, AI_FLYER, A_TRIPLE, 0.45f, 105, 1, 0, 6, EF_FLY, S_die_bot, CR(255, 80, 80), 0, 2},
-    {"Gun Turret", ES_TURRET, 32, 0, AI_TURRET, A_RING8, 0.5f, 95, 1, 0, 6, EF_STATIC | EF_NOKNOCK, S_die_bot, CR(255, 80, 80), 0, 3},
+    {"Gun Turret", ES_TURRET, 32, 0, AI_TURRET, A_BURST, 0.55f, 120, 1, 0, 6, EF_STATIC | EF_NOKNOCK, S_die_bot, CR(255, 80, 80), 0, 3},
     // bosses (index 40..47)
     {"Thornmaw", G_BOSS_thornmaw, 620, 0, AI_BOSS, 0, 1, 90, 1, 2, 14, EF_BOSS | EF_STATIC | EF_NOKNOCK, S_exp_big, CR(255, 90, 200), 0, 30},
     {"Yeti Monarch", G_BOSS_yeti_king, 680, 40, AI_BOSS, 1, 1, 95, 1, 2, 13, EF_BOSS | EF_NOKNOCK, S_exp_big, CR(150, 220, 255), EL_ICE, 30},
@@ -80,6 +80,135 @@ static const int ROSTER[8][6] = {
 int biome_roster(int b, int i) { return ROSTER[b][i % 6]; }
 int biome_roster_n(int b) { (void)b; return 6; }
 int boss_type_for(int b) { return E_BOSS0 + b; }
+
+// ---------------------------------------------------------------- enemy weapons
+enum { AR_NOHAND = 1, AR_UPRIGHT = 2, AR_MOUNT = 4 };
+typedef struct { int type; const char *weapon; Color hand; signed char hx, hy; unsigned char flags; } ArmDef;
+static const ArmDef ARMS[] = {
+    {0, "Bone Club", CR(111, 191, 74), 4, -5, 0},
+    {1, "Snub Nose", CR(208, 88, 58), 4, -5, 0},
+    {2, "Hex Rod", CR(111, 191, 74), 4, -5, 0},
+    {6, "Frost Shotgun", CR(122, 200, 232), 4, -5, 0},
+    {7, "Frost Hammer", CR(240, 244, 255), 6, -6, 0},
+    {8, "Snowball Launcher", CR(120, 80, 46), 5, -6, 0},
+    {12, "Recurve Bow", CR(232, 224, 208), 4, -6, 0},
+    {13, "Rusty Sword", CR(168, 160, 184), 4, -5, 0},
+    {14, "Lantern of Souls", CR(220, 230, 255), 7, -6, AR_NOHAND | AR_UPRIGHT},
+    {17, "Necro Staff", CR(106, 42, 138), 4, -5, 0},
+    {18, "Scimitar", CR(232, 220, 184), 4, -6, 0},
+    {26, "Ember Wand", CR(224, 64, 42), 4, -5, 0},
+    {27, "Molten Hammer", CR(90, 74, 74), 6, -6, 0},
+    {31, "Tome of Fire", CR(168, 58, 42), 6, -5, AR_UPRIGHT},
+    {32, "Longsword", CR(154, 160, 176), 4, -5, 0},
+    {33, "Halberd", CR(138, 138, 152), 4, -5, 0},
+    {34, "Arcane Staff", CR(74, 74, 90), 4, -5, 0},
+    {35, "Warhammer", CR(154, 154, 138), 6, -6, 0},
+    {36, "Pulse Rifle", CR(200, 204, 216), 4, -6, 0},
+    {37, "Railgun", CR(216, 168, 168), 4, -6, 0},
+    {38, "Laser Pistol", CR(0, 0, 0), 0, -3, AR_NOHAND | AR_MOUNT},
+    {39, "Gatling Gun", CR(0, 0, 0), 0, -10, AR_NOHAND | AR_MOUNT},
+    {41, "Frost Hammer", CR(238, 242, 255), 11, -13, 0},
+    {42, "Reaper's Scythe", CR(232, 224, 208), 9, -13, 0},
+    {43, "Sun Scepter", CR(200, 160, 112), 10, -12, 0},
+    {45, "Molten Hammer", CR(74, 58, 58), 11, -12, 0},
+    {46, "Claymore", CR(176, 182, 196), 9, -11, 0},
+    {47, "Plasma Gatling", CR(192, 200, 212), 10, -9, 0},
+    {49, "Dagger", CR(111, 191, 74), 4, -5, 0},
+    {51, "Rusty Sword", CR(232, 224, 208), 4, -5, 0},
+};
+#define NARMS ((int)(sizeof ARMS / sizeof ARMS[0]))
+typedef struct { int type; signed char mx, my; } MouthDef;
+static const MouthDef MOUTHS[] = {{4, 0, -10}, {10, 0, -10}, {30, 0, -10}, {16, 0, -9}, {19, -3, -13}, {20, -3, -13}, {22, 6, -8}, {23, 6, -8},
+                                  {24, 5, -7}, {15, 0, -7}, {29, 0, -7}, {40, 0, -20}, {44, 9, -16}};
+static signed char armIdx[64], mouthOn[64], mouthX[64], mouthY[64];
+static short armWid[64];
+
+void actors_init(void) {
+    memset(armIdx, -1, sizeof armIdx);
+    for (int i = 0; i < NARMS; i++) {
+        armIdx[ARMS[i].type] = (signed char)i;
+        armWid[ARMS[i].type] = (short)weapon_by_name(ARMS[i].weapon);
+        if (strcmp(WDEF[armWid[ARMS[i].type]].name, ARMS[i].weapon)) printf("missing enemy weapon %s\n", ARMS[i].weapon);
+    }
+    for (int i = 0; i < (int)(sizeof MOUTHS / sizeof MOUTHS[0]); i++) {
+        mouthOn[MOUTHS[i].type] = 1;
+        mouthX[MOUTHS[i].type] = MOUTHS[i].mx;
+        mouthY[MOUTHS[i].type] = MOUTHS[i].my;
+    }
+}
+
+int enemy_weapon_id(int type) {
+    if (type < 0 || type >= 64 || armIdx[type] < 0) return -1;
+    if (ARMS[armIdx[type]].flags & AR_MOUNT) return -1;
+    return armWid[type];
+}
+
+static float enemy_hop(Enemy *e) {
+    const EnemyDef *d = &EDEF[e->type];
+    if (d->flags & EF_BOSS) return (float)e->iaux[3];
+    if (d->flags & EF_FLY) return 3 + sinf(e->animT * 6) * 2;
+    return 0;
+}
+
+static int arm_face(Enemy *e) { return cosf(e->aim) >= 0 ? 1 : -1; }
+
+static Vector2 enemy_hand(Enemy *e) {
+    const EnemyDef *d = &EDEF[e->type];
+    float fy = e->pos.y + d->r * 0.4f + 2 - enemy_hop(e);
+    int ai = armIdx[e->type];
+    if (ai < 0) return e->pos;
+    return (Vector2){e->pos.x + ARMS[ai].hx * arm_face(e), fy + ARMS[ai].hy};
+}
+
+static Vector2 enemy_muzzle(Enemy *e) {
+    int ai = armIdx[e->type];
+    if (ai < 0) return e->pos;
+    int wid = armWid[e->type];
+    Vector2 h = enemy_hand(e);
+    if (ARMS[ai].flags & AR_UPRIGHT) return (Vector2){h.x + arm_face(e) * 3, h.y - 5};
+    if (WDEF[wid].flags & WF_MELEE) return h;
+    return weapon_muzzle(wid, h, e->aim, arm_face(e));
+}
+
+Vector2 enemy_shot_origin(Enemy *e, float ang) {
+    const EnemyDef *d = &EDEF[e->type];
+    int ai = armIdx[e->type];
+    Vector2 o = e->pos;
+    if (ai >= 0) {
+        const WeaponDef *w = &WDEF[armWid[e->type]];
+        bool magic = w->cls == WC_STAFF || w->cls == WC_SPECIAL_GUN || (ARMS[ai].flags & AR_UPRIGHT);
+        float diff = fabsf(remainderf(ang - e->aim, 6.2832f));
+        if ((d->flags & EF_BOSS) && diff > 0.6f) return e->pos;
+        if (!magic && diff > 1.2f) return e->pos;
+        o = enemy_muzzle(e);
+    } else if (mouthOn[e->type]) {
+        float fy = e->pos.y + d->r * 0.4f + 2 - enemy_hop(e);
+        int f = (d->flags & (EF_BOSS | EF_STATIC)) ? (P.pos.x < e->pos.x ? -1 : 1) : (int)e->face;
+        o = (Vector2){e->pos.x + mouthX[e->type] * f, fy + mouthY[e->type]};
+    }
+    if (solid_at(o.x, o.y) || !line_clear(e->pos, o)) return e->pos;
+    return o;
+}
+
+void enemy_fire_fx(Enemy *e) {
+    int ai = armIdx[e->type];
+    if (ai < 0) return;
+    const WeaponDef *w = &WDEF[armWid[e->type]];
+    if (w->flags & WF_MELEE) return;
+    Vector2 m = enemy_muzzle(e);
+    e->recoil = 2.5f;
+    Color bc = EDEF[e->type].bcol;
+    bool energy = w->proj == PJ_ORB || w->proj == PJ_BOLTP || w->proj == PJ_SPARK || w->cls == WC_STAFF || w->cls == WC_SPECIAL_GUN ||
+                  w->cls == WC_LASER || w->cls == WC_BLASTER || (ARMS[ai].flags & AR_UPRIGHT);
+    if (w->cls == WC_BOW || w->cls == WC_CROSSBOW) { part_add(PA_DOT, m, vpolar(e->aim, 30), 0.15f, 1, WHITE); return; }
+    if (energy) { muzzle_flash(m, e->aim, w->cls == WC_SNIPER ? 1 : 0, bc); return; }
+    int size = (w->cls == WC_SHOTGUN || w->cls == WC_LAUNCHER || w->cls == WC_SNIPER) ? 2 : (w->cls == WC_RIFLE || w->cls == WC_MG) ? 1 : 0;
+    muzzle_flash(m, e->aim, size, BLANK);
+    if (w->cls != WC_LAUNCHER) {
+        Vector2 h = enemy_hand(e);
+        part_add(PA_SQUARE, h, (Vector2){-cosf(e->aim) * frange(20, 50), -frange(40, 70)}, 0.6f, 1, rgba(230, 190, 80, 255));
+    }
+}
 
 void enemies_clear(void) { memset(en, 0, sizeof en); }
 
@@ -114,6 +243,8 @@ int enemy_spawn(int type, Vector2 p, int room, bool elite) {
         e->face = 1;
         e->animT = frand() * 10;
         e->aux[0] = frand() * 6.28f;
+        e->aim = angle_to(p, P.pos);
+        if (!(d->flags & (EF_STATIC | EF_DUMMY)) && !box_free(p.x, p.y, d->r, (d->flags & EF_FLY) != 0)) e->pos = find_free_spot(p, d->r, (d->flags & EF_FLY) != 0, room);
         return i;
     }
     return -1;
@@ -171,29 +302,30 @@ static void fire_pattern(Enemy *e, int atk) {
         for (int k = 0; k < (el ? 7 : 5); k++) enemy_shoot(e, a + frange(-0.45f, 0.45f), sp * frange(0.8f, 1.1f), dm, c, ty);
         break;
     case A_LOB: {
-        Bullet *b = bullet_add(true, d->elem == EL_POISON ? PJ_GLOB : PJ_SNOWBALL, e->pos, a, 0, dm, c);
+        Bullet *b = bullet_add(true, d->elem == EL_POISON ? PJ_GLOB : PJ_SNOWBALL, enemy_shot_origin(e, a), a, 0, dm, c);
         if (b) {
             Vector2 tp = {P.pos.x + P.vel.x * 0.5f + frange(-10, 10), P.pos.y + P.vel.y * 0.5f + frange(-10, 10)};
             b->flags = WF_ARC;
-            b->start = e->pos;
+            b->start = b->pos;
             b->tgt = tp;
             b->maxLife = b->life = 1.0f;
             b->elem = d->elem;
             b->r = 4;
         }
         if (el) {
-            Bullet *b2 = bullet_add(true, PJ_SNOWBALL, e->pos, a, 0, dm, c);
-            if (b2) { b2->flags = WF_ARC; b2->start = e->pos; b2->tgt = (Vector2){P.pos.x + frange(-40, 40), P.pos.y + frange(-40, 40)}; b2->maxLife = b2->life = 1.1f; b2->elem = d->elem; b2->r = 4; }
+            Bullet *b2 = bullet_add(true, PJ_SNOWBALL, enemy_shot_origin(e, a), a, 0, dm, c);
+            if (b2) { b2->flags = WF_ARC; b2->start = b2->pos; b2->tgt = (Vector2){P.pos.x + frange(-40, 40), P.pos.y + frange(-40, 40)}; b2->maxLife = b2->life = 1.1f; b2->elem = d->elem; b2->r = 4; }
         }
     } break;
     case A_SNIPE: {
-        Bullet *b = bullet_add(true, PJ_BOLTP, e->pos, e->aux[2], sp, dm, rgba(255, 80, 80, 255));
+        Bullet *b = bullet_add(true, PJ_BOLTP, enemy_shot_origin(e, e->aux[2]), e->aux[2], sp, dm, rgba(255, 80, 80, 255));
         if (b) b->r = 3;
         sfx_at(S_laser_m, e->pos, 0.5f, 0.8f);
     } break;
     default: break;
     }
     if (atk != A_BURST && atk != A_SPIRAL && atk != A_SNIPE && atk != A_NONE) sfx_at(S_shot_enemy, e->pos, 0.35f, frange(0.8f, 1.0f));
+    if (atk != A_BURST && atk != A_SPIRAL && atk != A_NONE) enemy_fire_fx(e);
 }
 
 static void enemy_burst_update(Enemy *e, float dt) {
@@ -209,7 +341,8 @@ static void enemy_burst_update(Enemy *e, float dt) {
         e->aux[3] = 0.09f;
         if (e->burstLeft % 3 == 0) sfx_at(S_shot_enemy, e->pos, 0.25f, 1.2f);
     } else {
-        enemy_shoot(e, angle_to(e->pos, P.pos) + frange(-0.08f, 0.08f), sp, d->bdmg, ecol(e), eb_type(e));
+        enemy_shoot(e, e->aim + frange(-0.08f, 0.08f), sp, d->bdmg, ecol(e), eb_type(e));
+        enemy_fire_fx(e);
         e->aux[3] = 0.12f;
         sfx_at(S_shot_enemy, e->pos, 0.3f, 1.1f);
     }
@@ -217,14 +350,17 @@ static void enemy_burst_update(Enemy *e, float dt) {
 }
 
 static void spawn_minion(int type, Vector2 near, int room) {
-    for (int k = 0; k < 10; k++) {
-        Vector2 p = {near.x + frange(-36, 36), near.y + frange(-36, 36)};
-        if (!solid_at(p.x, p.y) && in_room(room, p, 18)) {
-            int i = enemy_spawn(type, p, room, false);
-            if (i >= 0) en[i].spawnT = 0.5f;
-            return;
-        }
+    const EnemyDef *d = &EDEF[type];
+    bool fly = (d->flags & EF_FLY) != 0;
+    Vector2 p = near;
+    bool ok = false;
+    for (int k = 0; k < 24 && !ok; k++) {
+        p = (Vector2){near.x + frange(-40, 40), near.y + frange(-40, 40)};
+        ok = in_room(room, p, d->r + 6) && box_free(p.x, p.y, d->r + 1.5f, fly) && line_clear(near, p);
     }
+    if (!ok) p = find_free_spot(near, d->r + 1.5f, fly, room);
+    int i = enemy_spawn(type, p, room, false);
+    if (i >= 0) en[i].spawnT = 0.5f;
 }
 
 static int count_type(int type, int room) {
@@ -283,6 +419,16 @@ static void ai_update(Enemy *e, float dt) {
     bool los = dist < 260 && line_clear(e->pos, P.pos);
     e->atkT -= dt * (e->elite ? 1.25f : 1.f);
     e->stT -= dt;
+    if (armIdx[e->type] >= 0 || mouthOn[e->type]) {
+        if (d->ai == AI_SNIPER && e->state == 1) e->aim = e->aux[2];
+        else if (d->ai == AI_CHARGE && (e->state == 1 || e->state == 2)) e->aim = e->aux[2];
+        else if (!((d->ai == AI_MELEE || d->ai == AI_SHIELD) && e->state == 1)) {
+            float want = angle_to(enemy_hand(e), P.pos);
+            e->aim += remainderf(want - e->aim, 6.2832f) * clampf(dt * 12, 0, 1);
+        }
+    }
+    if (e->recoil > 0) e->recoil = fmaxf(0, e->recoil - dt * 20);
+    if (e->swingT > 0) e->swingT -= dt;
     enemy_burst_update(e, dt);
     switch (d->ai) {
     case AI_DUMMY: break;
@@ -293,12 +439,13 @@ static void ai_update(Enemy *e, float dt) {
             float s = d->ai == AI_SHIELD ? spd * 0.8f : spd;
             emove(e, steer_to(e, P.pos, s), dt);
             if (d->ai == AI_SHIELD) e->aux[1] = angle_to(e->pos, P.pos);
-            if (dist < 24 && e->atkT <= 0) { e->state = 1; e->t = 0; }
+            if (dist < 26 && e->atkT <= 0) { e->state = 1; e->t = 0; e->lockAng = angle_to(e->pos, P.pos); e->aim = e->lockAng; }
         } else if (e->state == 1) {
             e->t += dt;
             if (e->t > 0.38f) {
-                if (vdist(e->pos, P.pos) < 28) damage_player(d->bdmg, d->elem);
-                part_add(PA_RING, e->pos, (Vector2){0, 0}, 0.2f, 22, rgba(255, 255, 255, 200));
+                float da = fabsf(remainderf(angle_to(e->pos, P.pos) - e->lockAng, 6.2832f));
+                if (vdist(e->pos, P.pos) < 31 && da < 1.35f) damage_player(d->bdmg, d->elem);
+                e->swingT = 0.2f;
                 sfx_at(S_swing, e->pos, 0.4f, 0.8f);
                 e->state = 0;
                 e->atkT = 1.f / d->rate;
@@ -340,6 +487,7 @@ static void ai_update(Enemy *e, float dt) {
             if (stopped || e->t > 0.75f) {
                 e->state = 3;
                 e->t = 0;
+                e->swingT = 0.22f;
                 if (stopped) { shake_add(2); sfx_at(S_thud, e->pos, 0.5f, 0.8f); }
                 if (d->atk == A_RING8 || d->atk == A_RING12) fire_pattern(e, d->atk);
             }
@@ -461,6 +609,8 @@ void enemies_update(float dt) {
             continue;
         }
         if (e->room != G.curRoom && !(d->flags & EF_DUMMY) && G.state == ST_PLAY) continue;
+        if (!(d->flags & EF_STATIC) && !box_free(e->pos.x, e->pos.y, d->r - 0.5f, (d->flags & EF_FLY) != 0))
+            e->pos = find_free_spot(e->pos, d->r, (d->flags & EF_FLY) != 0, e->room);
         e->knock.x *= powf(0.001f, dt);
         e->knock.y *= powf(0.001f, dt);
         // status
@@ -515,6 +665,7 @@ static void boss_pick(Enemy *e, int n) {
 static void bshoot(Enemy *e, float a, float sp, int ty) {
     const EnemyDef *d = &EDEF[e->type];
     enemy_shoot(e, a, sp * (buff_has(B_SLOWBUL) ? 0.8f : 1.f), d->bdmg, d->bcol, ty);
+    if (fabsf(remainderf(a - e->aim, 6.2832f)) < 0.3f) enemy_fire_fx(e);
 }
 
 static void bring(Enemy *e, int n, float off, float sp, int ty) {
@@ -620,6 +771,7 @@ static void boss_update(Enemy *e, float dt) {
                 contact_damage(e);
                 if (vdist(p0, e->pos) < 270 * dt * 0.3f || e->aux[1] > 1.2f) {
                     shake_add(5);
+                    e->swingT = 0.25f;
                     sfx_at(S_thud, e->pos, 0.8f, 0.6f);
                     bring(e, 16, frand(), 95, PJ_ICE);
                     e->burstLeft++;
@@ -644,6 +796,7 @@ static void boss_update(Enemy *e, float dt) {
                 Vector2 fix = e->pos;
                 move_circle(&fix, (Vector2){0, 0}, d->r);
                 shake_add(6);
+                e->swingT = 0.25f;
                 sfx_at(S_exp_m, e->pos, 0.7f, 0.6f);
                 bring(e, p2 ? 28 : 22, frand(), 100, PJ_ICE);
                 part_burst(e->pos, 20, 120, 0.6f, 3, rgba(230, 240, 255, 255), PA_SQUARE);
@@ -825,7 +978,7 @@ static void boss_update(Enemy *e, float dt) {
             boss_move_to(e, P.pos, 55 * rs, dt);
             contact_damage(e);
             if (fmodf(e->t, 0.35f) < dt) zone_add(1, e->pos, 14, 4, true);
-            if (fmodf(e->t, 0.9f) < dt) { bring(e, 12, frand(), 90, PJ_FIRE); shake_add(2); sfx_at(S_thud, e->pos, 0.6f, 0.6f); }
+            if (fmodf(e->t, 0.9f) < dt) { bring(e, 12, frand(), 90, PJ_FIRE); shake_add(2); e->swingT = 0.25f; sfx_at(S_thud, e->pos, 0.6f, 0.6f); }
             if (e->t > 3.0f) e->state = 0, e->t = 0;
         } else {
             if (e->t > e->aux[3] && e->burstLeft < 3) {
@@ -853,6 +1006,7 @@ static void boss_update(Enemy *e, float dt) {
                 contact_damage(e);
                 if (e->aux[1] > 0.32f || vdist(p0, e->pos) < 300 * dt * 0.3f) {
                     bring(e, 10, angle_to(e->pos, P.pos), 110, PJ_WAVE);
+                    e->swingT = 0.25f;
                     sfx_at(S_swing_heavy, e->pos, 0.7f, 0.7f);
                     e->burstLeft++;
                     e->iaux[2] = e->burstLeft >= reps ? 3 : 1;
@@ -953,6 +1107,7 @@ void boss_spawn(int room) {
     float mult = G.level == 4 ? 1.f : 1.f;
     e->hpMax = e->hp = EDEF[type].hp * mult;
     e->atkT = 1.5f;
+    e->aim = angle_to(e->pos, P.pos);
     G.bossIdx = i;
     G.bossBarT = 0;
     ui_banner(EDEF[type].name, G.area == 2 ? "Final Guardian" : "Guardian of the Depths");
@@ -962,6 +1117,85 @@ void boss_spawn(int room) {
 }
 
 // ---------------------------------------------------------------- drawing
+static float weapon_pose(Enemy *e, Vector2 *h) {
+    const EnemyDef *d = &EDEF[e->type];
+    const WeaponDef *w = &WDEF[armWid[e->type]];
+    int wf = arm_face(e);
+    float ang = e->aim;
+    bool spear = w->cls == WC_SPEAR || w->cls == WC_DAGGER;
+    if (!(w->flags & WF_MELEE)) {
+        *h = Vector2Subtract(*h, vpolar(e->aim, e->recoil));
+        return ang;
+    }
+    if (d->ai == AI_CHARGE) {
+        if (e->state == 1) ang = e->aim - wf * (0.9f + 1.4f * clampf(e->t / 0.6f, 0, 1));
+        else if (e->state == 2) ang = e->aux[2] - wf * 1.3f;
+        else if (e->swingT > 0) ang = e->aim - wf * 1.3f + wf * 2.6f * (1 - e->swingT / 0.22f);
+        else ang = e->aim + wf * 0.9f;
+    } else if (d->ai == AI_BOSS) {
+        if (e->swingT > 0) ang = e->aim - wf * 1.8f + wf * 3.0f * (1 - e->swingT / 0.25f);
+        else ang = e->aim + wf * 0.7f;
+    } else if (e->state == 1) {
+        float k = clampf(e->t / 0.38f, 0, 1);
+        if (spear) { ang = e->lockAng; *h = Vector2Subtract(*h, vpolar(ang, 4 * k)); }
+        else ang = e->lockAng - wf * (0.5f + 1.5f * k);
+    } else if (e->swingT > 0) {
+        float s = 1 - e->swingT / 0.2f;
+        if (spear) { ang = e->lockAng; *h = Vector2Add(*h, vpolar(ang, sinf(s * 3.14159f) * 10)); }
+        else ang = e->lockAng - wf * 2.0f + wf * 3.2f * s;
+    } else ang = e->aim + wf * 0.6f;
+    return ang;
+}
+
+static void draw_enemy_weapon(Enemy *e, bool behindPass, Color tint) {
+    int ai = armIdx[e->type];
+    if (ai < 0) return;
+    const ArmDef *A = &ARMS[ai];
+    const EnemyDef *d = &EDEF[e->type];
+    const WeaponDef *w = &WDEF[armWid[e->type]];
+    Vector2 h = enemy_hand(e);
+    int wf = arm_face(e);
+    if (A->flags & AR_UPRIGHT) {
+        if (behindPass) return;
+        float bob = sinf(e->animT * 3) * 1.5f;
+        spr(w->spr, h.x, h.y + bob, wf < 0, tint);
+        Vector2 m = enemy_muzzle(e);
+        glow_add(m.x, m.y + bob, 9, cfade(d->bcol, 0.45f));
+        light_add(m.x, m.y, 60, d->bcol);
+        return;
+    }
+    float ang = weapon_pose(e, &h);
+    bool behind = sinf(ang) < -0.5f;
+    if (behind != behindPass) return;
+    spr_rot(w->spr, h.x, h.y, ang, wf < 0, tint);
+    if (!(A->flags & AR_NOHAND)) {
+        int hx = (int)(roundf(h.x) - icam.x), hy = (int)(roundf(h.y) - icam.y);
+        DrawRectangle(hx - 2, hy - 2, 4, 4, rgba(27, 20, 36, 255));
+        DrawRectangle(hx - 1, hy - 1, 2, 2, A->hand);
+    }
+    bool aiming = ((d->ai == AI_SHOOT || d->ai == AI_TELE || d->ai == AI_LOBBER || d->ai == AI_SUMMON) && e->state == 1) || (d->ai == AI_SNIPER && e->state == 1);
+    if (aiming && !(w->flags & WF_MELEE)) {
+        Vector2 m = enemy_muzzle(e);
+        float p = 0.6f + 0.4f * sinf(e->animT * 40);
+        glow_add(m.x, m.y, 7, rgba(255, 80, 60, (int)(200 * p)));
+        DrawRectangle((int)(roundf(m.x) - icam.x) - 1, (int)(roundf(m.y) - icam.y) - 1, 2, 2, rgba(255, 240, 220, 255));
+    }
+    if ((w->flags & WF_MELEE) && e->swingT > 0 && d->ai != AI_CHARGE && w->cls != WC_SPEAR) {
+        float dur = d->ai == AI_BOSS ? 0.25f : 0.2f;
+        float k = 1 - e->swingT / dur;
+        float base = d->ai == AI_BOSS ? e->aim : e->lockAng;
+        float a0 = base - wf * 1.2f, a1 = base + wf * 1.2f;
+        float reach = d->ai == AI_BOSS ? 34 : 22;
+        for (int i = 0; i < 12; i++) {
+            float t = i / 11.f;
+            float a = a0 + (a1 - a0) * t * fminf(1, k * 1.5f);
+            Vector2 p = Vector2Add(e->pos, vpolar(a, reach));
+            Vector2 q = Vector2Add(e->pos, vpolar(a, reach - 3 - 2 * t));
+            DrawLineEx((Vector2){q.x - icam.x, q.y - icam.y - 4}, (Vector2){p.x - icam.x, p.y - icam.y - 4}, 2, rgba(255, 150, 130, (int)(230 * t * (1 - k))));
+        }
+    }
+}
+
 void enemy_draw(Enemy *e) {
     const EnemyDef *d = &EDEF[e->type];
     int base = sprite_of(d);
@@ -970,10 +1204,8 @@ void enemy_draw(Enemy *e) {
     if (e->freezeT > 0 || e->stunT > 0) frame = 0;
     float x = e->pos.x, y = e->pos.y + d->r * 0.4f + 2;
     bool boss = d->flags & EF_BOSS;
-    float hop = 0;
-    if (boss) hop = (float)e->iaux[3];
+    float hop = enemy_hop(e);
     if (d->ai == AI_SLIME && e->vel.x * e->vel.x + e->vel.y * e->vel.y > 400) frame = 1;
-    if (d->flags & EF_FLY) hop = 3 + sinf(e->animT * 6) * 2;
     if (e->spawnT > 0) {
         float k = e->spawnT / 0.7f;
         DrawCircleLines((int)(x - icam.x), (int)(y - icam.y - 2), 10 * k + 2, rgba(200, 160, 255, (int)(255 * (1 - k))));
@@ -984,6 +1216,7 @@ void enemy_draw(Enemy *e) {
     bool flip = e->face < 0;
     if (d->ai == AI_TURRET || d->ai == AI_DUMMY) flip = P.pos.x < e->pos.x;
     if (boss) flip = P.pos.x < e->pos.x;
+    if (armIdx[e->type] >= 0 && !(ARMS[armIdx[e->type]].flags & AR_MOUNT)) flip = arm_face(e) < 0;
     float sc = e->type == E_SLIMELET ? 0.5f : 1.f;
     Color tint = WHITE;
     if (e->freezeT > 0) tint = rgba(150, 210, 255, 255);
@@ -1000,11 +1233,15 @@ void enemy_draw(Enemy *e) {
     bool windup = (d->ai == AI_MELEE || d->ai == AI_SHIELD) && e->state == 1;
     bool charging = d->ai == AI_CHARGE && e->state == 1;
     float jx = charging ? frange(-1, 1) : 0;
+    Color wt = e->freezeT > 0 ? rgba(150, 210, 255, 255) : WHITE;
+    wt.a = tint.a;
+    draw_enemy_weapon(e, true, wt);
     if (sc != 1.f) spr_scaled(base + frame, x, y - hop, flip, sc, tint);
     else spr(base + frame, x + jx, y - hop, flip, tint);
     if (e->flash > 0) spr_solid(base + frame, x + jx, y - hop, flip, rgba(255, 255, 255, 150));
     else if (windup || (d->ai == AI_SHOOT && e->state == 1) || (d->ai == AI_BOMBER && e->state == 1 && ((int)(e->t * 16)) % 2))
         spr_solid(base + frame, x + jx, y - hop, flip, rgba(255, 90, 60, 120));
+    draw_enemy_weapon(e, false, wt);
     if (e->freezeT > 0) {
         const SprRect *s = &SPR[base];
         DrawRectangleLines((int)(x - s->w / 2 - icam.x), (int)(y - s->h - icam.y), s->w, s->h, rgba(200, 240, 255, 200));
@@ -1016,10 +1253,11 @@ void enemy_draw(Enemy *e) {
         DrawCircle((int)(sp.x - icam.x), (int)(sp.y - icam.y), 3, rgba(200, 170, 70, 255));
     }
     if (d->ai == AI_SNIPER && e->state == 1) {
-        float L = ray_wall(e->pos, e->aux[2], 400);
-        Vector2 b = Vector2Add(e->pos, vpolar(e->aux[2], L));
+        Vector2 m = enemy_shot_origin(e, e->aux[2]);
+        float L = ray_wall(m, e->aux[2], 400);
+        Vector2 b = Vector2Add(m, vpolar(e->aux[2], L));
         Color lc = e->t > 0.85f ? rgba(255, 255, 255, 220) : rgba(255, 60, 60, 160);
-        DrawLineV((Vector2){e->pos.x - icam.x, e->pos.y - icam.y - 4}, (Vector2){b.x - icam.x, b.y - icam.y}, lc);
+        DrawLineV((Vector2){m.x - icam.x, m.y - icam.y}, (Vector2){b.x - icam.x, b.y - icam.y}, lc);
     }
     if (boss && d->atk == 7 && e->iaux[3]) {
         for (int k = 0; k < 2; k++) {

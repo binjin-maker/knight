@@ -183,6 +183,18 @@ void draw_prop(Prop *pr) {
         }
         if (vdist(P.pos, pr->pos) < 24) DrawRectangleLines((int)(x - icam.x) - 9, (int)(y - icam.y) - 17, 18, 19, rgba(255, 214, 90, 200));
     } break;
+    case PR_DECOR: {
+        bool candle = pr->sub == G_CANDLE;
+        spr(G_SHADOW, x, y + 1, false, rgba(255, 255, 255, 70));
+        spr(pr->sub + (candle ? (((int)(gtime * 6 + x)) & 1) : 0), x, y, false, WHITE);
+        if (candle) {
+            float fl = 0.85f + 0.15f * sinf(gtime * 11 + x);
+            glow_add(x, y - 9, 9 * fl, rgba(255, 200, 90, 140));
+            light_add(x, y - 8, 75 * fl, rgba(255, 210, 150, 255));
+        } else if (fmodf(gtime + x * 0.13f, 1.7f) < 0.02f) {
+            part_add(PA_DOT, (Vector2){x + frange(-4, 4), y - frange(1, 4)}, (Vector2){0, -6}, 0.4f, 1, rgba(255, 250, 200, 255));
+        }
+    } break;
     case PR_CODEX: {
         float sx = x - icam.x, sy = y - icam.y;
         DrawRectangle((int)sx - 6, (int)sy - 8, 12, 9, rgba(30, 20, 30, 255));
@@ -214,9 +226,9 @@ static void draw_fw(FloorWpn *f) {
     if (f->price > 0) {
         char b[16];
         snprintf(b, sizeof b, "%d", f->price);
-        int tw = text_w(b, 10);
-        spr(G_COIN, f->pos.x - tw / 2.f - 5, f->pos.y + 12, false, WHITE);
-        text(b, f->pos.x - tw / 2.f + 1 - icam.x, f->pos.y + 8 - icam.y, 10, P.gold >= f->price ? rgba(255, 230, 120, 255) : rgba(255, 110, 110, 255));
+        int tw = tiny_w(b, 1);
+        spr(G_COIN, f->pos.x - tw / 2.f - 3, f->pos.y + 11, false, WHITE);
+        tiny_num(b, (int)(f->pos.x - icam.x - tw / 2.f + 2), (int)(f->pos.y + 9 - icam.y), P.gold >= f->price ? rgba(255, 230, 120, 255) : rgba(255, 110, 110, 255), 1);
     }
 }
 
@@ -257,6 +269,7 @@ static void game_update(float dt) {
     allies_update(dt);
     zones_update(dt);
     bullets_update(dt);
+    muzzles_update(dt);
     pickups_update(dt);
     fws_update(dt);
     chests_update(dt);
@@ -403,6 +416,7 @@ static void draw_world_scene(void) {
     world_draw();
     allies_draw();
     bullets_draw();
+    muzzles_draw();
     parts_draw(true);
     dnums_draw();
     gfx_draw_glows();
@@ -431,6 +445,7 @@ int main(void) {
         UnloadImage(ic);
     }
     audio_init();
+    actors_init();
     upd_start();
     settings_apply();
     HideCursor();
@@ -464,6 +479,11 @@ int main(void) {
             int target = -1;
             for (int i = 0; i < G.nrooms; i++) if (rooms[i].type == (lv == 4 ? R_BOSS : R_COMBAT)) { target = i; break; }
             if (target >= 0) P.pos = room_center(target);
+            if (getenv("KS_ROOM") && *getenv("KS_ROOM")) {
+                int rt = atoi(getenv("KS_ROOM"));
+                for (int i = 0; i < G.nrooms; i++) if (rooms[i].type == rt) { P.pos = room_center(i); P.pos.y += 34; break; }
+            }
+            if (getenv("KS_WEAPON") && *getenv("KS_WEAPON")) { P.wpn[0] = weapon_by_name(getenv("KS_WEAPON")); P.energy = P.energyMax = 9999; }
             if (strstr(testMode, "fire")) testFire = true;
             if (strstr(testMode, "buff")) buff_pick_roll();
             if (strstr(testMode, "pause")) G.paused = true;
@@ -494,7 +514,7 @@ int main(void) {
         Vector2 m = GetMousePosition();
         mouseV = (Vector2){m.x / VSCALE, m.y / VSCALE};
         if (!testFire) mouseW = (Vector2){floorf(cam.x) + mouseV.x, floorf(cam.y) + mouseV.y};
-        else { Enemy *t = nearest_enemy(P.pos, 400, -1); if (t) mouseW = t->pos; mouseV = (Vector2){mouseW.x - floorf(cam.x), mouseW.y - floorf(cam.y)}; }
+        else { Enemy *t = nearest_enemy(P.pos, 400, -1); mouseW = t ? t->pos : (Vector2){P.pos.x + 40, P.pos.y}; mouseV = (Vector2){mouseW.x - floorf(cam.x), mouseW.y - floorf(cam.y)}; }
         if (IsKeyPressed(KEY_F11)) { SV.fullscreen = !SV.fullscreen; settings_apply(); save_write(); }
         music_update(dt);
         if (G.bannerT > 0) G.bannerT -= dt;

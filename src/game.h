@@ -10,7 +10,7 @@
 #include "assets_gen.h"
 #include "weapons_gen.h"
 
-#define GAME_VERSION "1.0.0"
+#define GAME_VERSION "1.0.1"
 #define TILE 16
 #define MAP_W 176
 #define MAP_H 176
@@ -46,12 +46,13 @@ enum { EL_NONE, EL_FIRE, EL_ICE, EL_POISON, EL_SHOCK };
 enum { ST_TITLE, ST_LOBBY, ST_PLAY, ST_DEAD, ST_WIN };
 enum { PK_COIN, PK_ENERGY, PK_HP_S, PK_HP_L, PK_EN_S, PK_EN_L, PK_MIX, PK_GEM };
 enum { CH_REWARD, CH_WEAPON, CH_BOSS, CH_IRON };
-enum { PR_STATUE, PR_MERCHANT, PR_PORTAL, PR_HERO, PR_CODEX, PR_DUMMYSIGN, PR_TORCH, PR_SHOPITEM };
+enum { PR_STATUE, PR_MERCHANT, PR_PORTAL, PR_HERO, PR_CODEX, PR_DUMMYSIGN, PR_TORCH, PR_SHOPITEM, PR_DECOR };
 enum { PA_DOT, PA_SPARK, PA_SMOKE, PA_RING, PA_FLASH, PA_SQUARE, PA_EMBER, PA_SHARD };
 
 typedef struct {
     int gx, gy, x, y, w, h, type, state, wave, waves, layout;
     int link[4];
+    int rug;
     bool seen, visited;
     float t;
     int spawnPending;
@@ -121,6 +122,7 @@ typedef struct {
     int iaux[4];
     Vector2 tgt;
     float dmgTaken;
+    float aim, recoil, swingT, lockAng;
 } Enemy;
 
 typedef struct {
@@ -294,6 +296,9 @@ void dnums_draw(void);
 void tiny_num(const char *s, int x, int y, Color c, int sc);
 int tiny_w(const char *s, int sc);
 void shake_add(float a);
+void muzzle_flash(Vector2 p, float ang, int size, Color energy);
+void muzzles_update(float dt);
+void muzzles_draw(void);
 void text(const char *s, float x, float y, int size, Color c);
 void text_c(const char *s, float x, float y, int size, Color c);
 void text_sh(const char *s, float x, float y, int size, Color c);
@@ -325,8 +330,14 @@ bool line_clear(Vector2 a, Vector2 b);
 float ray_wall(Vector2 a, float ang, float maxd);
 void world_explode_tiles(Vector2 p, float r);
 void world_draw_entities_cb(void (*cb)(float y0, float y1));
+bool box_free(float x, float y, float r, bool fly);
+Vector2 find_free_spot(Vector2 p, float r, bool fly, int room);
 
 // actors.c
+void actors_init(void);
+int enemy_weapon_id(int type);
+Vector2 enemy_shot_origin(Enemy *e, float ang);
+void enemy_fire_fx(Enemy *e);
 int enemy_spawn(int type, Vector2 p, int room, bool elite);
 void enemies_update(float dt);
 void enemy_draw(Enemy *e);

@@ -49,7 +49,7 @@ Bullet *bullet_add(bool enemy, int type, Vector2 p, float ang, float spd, float 
 }
 
 void enemy_shoot(Enemy *e, float ang, float spd, int dmg, Color col, int type) {
-    Bullet *b = bullet_add(true, type, e->pos, ang, spd, (float)dmg, col);
+    Bullet *b = bullet_add(true, type, enemy_shot_origin(e, ang), ang, spd, (float)dmg, col);
     if (!b) return;
     b->elem = EDEF[e->type].elem;
     if (type == PJ_HEAVY) b->r = 5;
@@ -58,7 +58,11 @@ void enemy_shoot(Enemy *e, float ang, float spd, int dmg, Color col, int type) {
 
 void enemy_ring(Enemy *e, int n, float off, float spd, int dmg, Color col) {
     int ty = EDEF[e->type].elem == EL_ICE ? PJ_ICE : EDEF[e->type].elem == EL_FIRE ? PJ_FIRE : EDEF[e->type].elem == EL_POISON ? PJ_GLOB : PJ_ORB;
-    for (int k = 0; k < n; k++) enemy_shoot(e, off + k * 6.2832f / n, spd, dmg, col, ty);
+    Vector2 o = enemy_shot_origin(e, e->aim);
+    for (int k = 0; k < n; k++) {
+        Bullet *b = bullet_add(true, ty, o, off + k * 6.2832f / n, spd, (float)dmg, col);
+        if (b) b->elem = EDEF[e->type].elem;
+    }
 }
 
 void apply_status(Enemy *e, int elem, float power) {
@@ -121,6 +125,8 @@ void kill_enemy(Enemy *e) {
             int ne = irange(1, 3) + (e->elite ? 2 : 0);
             for (int i = 0; i < ne; i++) pickup_add(PK_ENERGY, p, 5);
             if (rand() % 100 < 3) pickup_add(PK_HP_S, p, 0);
+            int wd = enemy_weapon_id(e->type);
+            if (wd >= 0 && (e->elite ? rand() % 100 < 35 : rand() % 100 < 2)) fw_drop(wd, p, 0);
         }
         if (buff_has(B_VAMP) && rand() % 100 < 8 && P.hp < P.hpMax) { P.hp++; dnum_text(P.pos, "+1", rgba(255, 90, 120, 255)); sfx(S_heal, 0.4f, 1.4f); }
         if (buff_has(B_SIPHON) && rand() % 100 < 50) { P.energy = (int)fminf(P.energyMax, P.energy + 4); }
@@ -128,7 +134,8 @@ void kill_enemy(Enemy *e) {
     }
     if ((d->flags & EF_SPLIT) && !(d->flags & EF_MINION)) {
         for (int k = 0; k < 2; k++) {
-            int i = enemy_spawn(48, (Vector2){p.x + frange(-6, 6), p.y + frange(-6, 6)}, e->room, false);
+            Vector2 sp = find_free_spot((Vector2){p.x + frange(-6, 6), p.y + frange(-6, 6)}, 4, false, e->room);
+            int i = enemy_spawn(48, sp, e->room, false);
             if (i >= 0) { en[i].spawnT = 0; en[i].vel = vpolar(frange(0, 6.28f), 120); }
         }
     }

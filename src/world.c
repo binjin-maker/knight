@@ -44,6 +44,22 @@ static bool box_hits(float x, float y, float r, bool fly) {
     return false;
 }
 
+bool box_free(float x, float y, float r, bool fly) { return !box_hits(x, y, r, fly); }
+
+Vector2 find_free_spot(Vector2 p, float r, bool fly, int room) {
+    if (box_free(p.x, p.y, r, fly) && (room < 0 || in_room(room, p, r))) return p;
+    for (float rad = 4; rad <= 96; rad += 4) {
+        int n = (int)(rad * 0.8f) + 6;
+        float off = frand() * 6.2832f;
+        for (int k = 0; k < n; k++) {
+            float a = off + k * 6.2832f / n;
+            Vector2 q = {p.x + cosf(a) * rad, p.y + sinf(a) * rad};
+            if (box_free(q.x, q.y, r, fly) && (room < 0 || in_room(room, q, r + 1))) return q;
+        }
+    }
+    return room >= 0 ? room_center(room) : p;
+}
+
 static bool move_axis(Vector2 *p, float d, bool xAxis, float r, bool fly) {
     if (d == 0) return false;
     Vector2 n = *p;
@@ -368,22 +384,39 @@ static void populate_room(int i) {
     switch (r->type) {
     case R_COMBAT: layout_room(i); break;
     case R_EXIT: prop_add(PR_PORTAL, 1, c, i, 0); break;
-    case R_CHEST: chest_add(G.area >= 2 && rand() % 3 == 0 ? CH_IRON : CH_WEAPON, c, i); break;
-    case R_STATUE: prop_add(PR_STATUE, irange(0, 5), (Vector2){c.x, c.y - 8}, i, 0); break;
+    case R_CHEST:
+        r->rug = 1;
+        chest_add(G.area >= 1 && rand() % 4 == 0 ? CH_IRON : CH_WEAPON, c, i);
+        prop_add(PR_DECOR, G_CANDLE, (Vector2){c.x - 40, c.y - 26}, i, 0);
+        prop_add(PR_DECOR, G_CANDLE, (Vector2){c.x + 40, c.y - 26}, i, 0);
+        prop_add(PR_DECOR, G_GOLDPILE, (Vector2){c.x - 34, c.y + 22}, i, 0);
+        prop_add(PR_DECOR, G_GOLDPILE + 1, (Vector2){c.x + 30, c.y + 24}, i, 0);
+        prop_add(PR_DECOR, G_GOLDPILE + 1, (Vector2){c.x - 26, c.y - 30}, i, 0);
+        break;
+    case R_STATUE:
+        r->rug = 3;
+        prop_add(PR_STATUE, irange(0, 5), (Vector2){c.x, c.y - 8}, i, 0);
+        break;
     case R_SHOP: {
+        r->rug = 2;
         prop_add(PR_MERCHANT, 0, (Vector2){c.x, c.y - 30}, i, 0);
+        prop_add(PR_DECOR, G_CANDLE, (Vector2){c.x - 48, c.y - 30}, i, 0);
+        prop_add(PR_DECOR, G_CANDLE, (Vector2){c.x + 48, c.y - 30}, i, 0);
         int disc = buff_has(B_HAGGLE) ? 70 : 100;
         for (int k = 0; k < 2; k++) {
             int w = roll_weapon(G.area, 1);
             int price = (12 + WDEF[w].rar * 14 + G.area * 6) * disc / 100;
-            fw_drop(w, (Vector2){c.x - 26 + k * 26, c.y + 4}, price);
+            fw_drop(w, (Vector2){c.x - 42 + k * 28, c.y + 4}, price);
         }
         int pk = rand() % 2 ? PK_HP_L : PK_MIX;
-        for (int k = 0; k < MAX_PICK; k++)
-            if (!pick[k].on) {
-                pick[k] = (Pickup){true, pk, 0, {c.x + 26, c.y + 4}, {0, 0}, 0, 0, 0, (14 + G.area * 4) * disc / 100};
-                break;
-            }
+        int pks[2] = {pk, PK_EN_L};
+        float px[2] = {c.x + 16, c.x + 40};
+        for (int q = 0; q < 2; q++)
+            for (int k = 0; k < MAX_PICK; k++)
+                if (!pick[k].on) {
+                    pick[k] = (Pickup){true, pks[q], 0, {px[q], c.y + 4}, {0, 0}, 0, 0, 0, (14 + G.area * 4) * disc / 100};
+                    break;
+                }
     } break;
     default: break;
     }
@@ -403,19 +436,21 @@ void world_gen(int area, int level) {
         int b = add_room(sx, 2, R_BOSS);
         int dirs[2] = {-1, 1};
         int side = dirs[rand() % 2];
-        int extra = -1;
-        if (sx + side >= 0 && sx + side < GRID) extra = add_room(sx + side, 3, rand() % 2 ? R_CHEST : R_STATUE);
+        int extra = -1, extra2 = -1;
+        if (sx + side >= 0 && sx + side < GRID) extra = add_room(sx + side, 3, R_CHEST);
+        if (sx - side >= 0 && sx - side < GRID && rand() % 2) extra2 = add_room(sx - side, 3, R_STATUE);
         for (int i = 0; i < G.nrooms; i++) size_room(i);
         rooms[b].x = rooms[b].x;
         for (int i = 0; i < G.nrooms; i++) carve_room(i);
         carve_corridor(s, m);
         carve_corridor(m, b);
         if (extra >= 0) carve_corridor(m, extra);
+        if (extra2 >= 0) carve_corridor(m, extra2);
         G.startRoom = s;
         G.bossRoom = b;
         G.exitRoom = -1;
     } else {
-        int target = 8 + (area > 0) + (rand() % 2);
+        int target = 9 + (area > 0) + (rand() % 2);
         add_room(sx, sy, R_START);
         int guard = 0;
         while (G.nrooms < target && guard++ < 500) {
@@ -437,18 +472,30 @@ void world_gen(int area, int level) {
             if (i == ex) continue;
             if (degree(i) == 1) leaves[nl++] = i; else others[no++] = i;
         }
-        int pickList[MAX_ROOMS], np = 0;
-        for (int i = 0; i < nl; i++) pickList[np++] = leaves[i];
-        for (int i = 0; i < no; i++) pickList[np++] = others[i];
-        int specials[2] = {R_CHEST, rand() % 3 == 0 ? R_STATUE : R_SHOP};
-        int ns = 0;
-        for (int i = 0; i < np && ns < 2; i++) {
-            if (dist[pickList[i]] <= 1 && np > 4) continue;
-            rooms[pickList[i]].type = specials[ns++];
+        // every floor: one treasure room and one merchant, sometimes a statue and (deeper) a second treasure room
+        int want[4], nw = 0;
+        want[nw++] = R_CHEST;
+        want[nw++] = R_SHOP;
+        if (rand() % 2) want[nw++] = R_STATUE;
+        if (area >= 1 && rand() % 100 < 35) want[nw++] = R_CHEST;
+        int cand[MAX_ROOMS], nc = 0;
+        for (int pass = 0; pass < 3; pass++)
+            for (int i = 1; i < G.nrooms; i++) {
+                if (i == ex) continue;
+                bool leaf = degree(i) == 1;
+                bool ok = pass == 0 ? (leaf && dist[i] >= 2) : pass == 1 ? leaf : dist[i] >= 1;
+                if (!ok) continue;
+                bool dup = false;
+                for (int k = 0; k < nc; k++) if (cand[k] == i) dup = true;
+                if (!dup) cand[nc++] = i;
+            }
+        int combats = G.nrooms - 2;
+        for (int k = 0, w = 0; k < nc && w < nw; k++) {
+            if (combats <= 3 && w >= 2) break;
+            rooms[cand[k]].type = want[w++];
+            combats--;
         }
-        if (rand() % 3 == 0)
-            for (int i = 0; i < np; i++)
-                if (rooms[pickList[i]].type == R_COMBAT && degree(pickList[i]) == 1) { rooms[pickList[i]].type = R_STATUE; break; }
+        (void)leaves; (void)others; (void)nl; (void)no;
         int links[MAX_ROOMS][4];
         for (int i = 0; i < G.nrooms; i++)
             for (int k = 0; k < 4; k++) links[i][k] = rooms[i].link[k];
@@ -568,6 +615,9 @@ void world_update(float dt) {
     if (!r->visited) {
         r->visited = true;
         r->seen = true;
+        if (r->type == R_CHEST) { ui_msg("Treasure room!"); sfx(S_fanfare, 0.35f, 1.3f); }
+        else if (r->type == R_SHOP) ui_msg("A merchant! Walk up to an item and press E to buy");
+        else if (r->type == R_STATUE) ui_msg("An ancient statue... press E to pray for a blessing");
         for (int k = 0; k < 4; k++)
             if (r->link[k] >= 0) rooms[r->link[k]].seen = true;
     }
@@ -644,6 +694,15 @@ void world_draw(void) {
             }
             if (y > 0 && (tile[y - 1][x] == T_WALL || door[y - 1][x] == 2)) spr(G_SHADOWN, x * TILE, y * TILE, false, WHITE);
         }
+    for (int i = 0; i < G.nrooms; i++) {
+        if (!rooms[i].rug) continue;
+        Vector2 c = room_center(i);
+        float oy = rooms[i].type == R_SHOP ? -10 : rooms[i].type == R_STATUE ? -14 : -12;
+        if (rooms[i].type == R_SHOP) {
+            spr(G_RUG + rooms[i].rug - 1, c.x - 54, c.y + oy, false, WHITE);
+            spr(G_RUG + rooms[i].rug - 1, c.x + 6, c.y + oy, false, WHITE);
+        } else spr(G_RUG + rooms[i].rug - 1, c.x - 24, c.y + oy, false, WHITE);
+    }
     // pickups lie flat on the floor
     pickups_draw();
     zones_draw();
@@ -720,7 +779,7 @@ void minimap_draw(float ox, float oy, bool big) {
         if (r->type == R_EXIT) ic = 2;
         if (r->type == R_BOSS) ic = r->state == 2 ? 2 : 3;
         if (r->type == R_STATUE) ic = 4;
-        if (ic >= 0 && (r->visited || big || r->type == R_EXIT || r->type == R_BOSS)) {
+        if (ic >= 0) {
             const SprRect *q = &SPR[G_MINI + ic];
             spr_ui(G_MINI + ic, x + s / 2 - q->w / 2.f, y + s / 2 - q->h / 2.f, WHITE);
         }

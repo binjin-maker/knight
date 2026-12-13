@@ -322,6 +322,51 @@ void dnums_draw(void) {
     }
 }
 
+typedef struct { Vector2 p; float ang, t, life; int spr; Color tint; bool energy; } Muz;
+#define MAX_MUZ 96
+static Muz muz[MAX_MUZ];
+static int muzNext;
+
+void muzzle_flash(Vector2 p, float ang, int size, Color energy) {
+    Muz *m = &muz[muzNext];
+    muzNext = (muzNext + 1) % MAX_MUZ;
+    if (size < 0) size = 0;
+    if (size > 2) size = 2;
+    m->p = p;
+    m->ang = ang;
+    m->t = 0;
+    m->energy = energy.a > 0;
+    m->life = m->energy ? 0.07f : 0.05f + size * 0.008f;
+    m->spr = m->energy ? G_STAR + (size > 0) : G_MUZZLE + size * 2 + (rand() & 1);
+    m->tint = m->energy ? energy : WHITE;
+    Color gc = m->energy ? energy : rgba(255, 170, 70, 255);
+    glow_add(p.x, p.y, 10 + size * 6, cfade(gc, 0.75f));
+    light_add(p.x, p.y, 70 + size * 30, m->energy ? energy : rgba(255, 210, 140, 255));
+}
+
+void muzzles_update(float dt) {
+    for (int i = 0; i < MAX_MUZ; i++)
+        if (muz[i].life > 0) { muz[i].t += dt; if (muz[i].t >= muz[i].life) muz[i].life = 0; }
+}
+
+void muzzles_draw(void) {
+    for (int i = 0; i < MAX_MUZ; i++) {
+        Muz *m = &muz[i];
+        if (m->life <= 0) continue;
+        const SprRect *s = &SPR[m->spr];
+        if (m->energy) {
+            float k = 1.f - m->t / m->life;
+            spr_rot(m->spr, m->p.x, m->p.y, m->ang + 0.785f * (m->t > m->life * 0.5f), false, m->tint);
+            spr_rot(G_STAR, m->p.x, m->p.y, m->ang, false, rgba(255, 255, 255, (int)(255 * k)));
+            glow_add(m->p.x, m->p.y, 8, cfade(m->tint, 0.6f * k));
+        } else {
+            bool flip = cosf(m->ang) < 0;
+            spr_rot_piv(m->spr, m->p.x, m->p.y, 0, s->h / 2.f, m->ang, flip, WHITE);
+            glow_add(m->p.x + cosf(m->ang) * 4, m->p.y + sinf(m->ang) * 4, 8 + s->w * 0.4f, rgba(255, 190, 90, 150));
+        }
+    }
+}
+
 void shake_add(float a) {
     if (a > G.shake) G.shake = a;
 }

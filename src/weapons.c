@@ -30,6 +30,22 @@ int weapon_energy_cost(int wid) { return WDEF[wid].cost; }
 
 static bool is_melee(const WeaponDef *w) { return (w->flags & WF_MELEE) != 0; }
 
+int roll_weapon_basic(int area) {
+    static const float W[3][3] = {{60, 40, 0}, {38, 50, 12}, {22, 50, 28}};
+    int row = area > 2 ? 2 : area;
+    float x = frand() * 100;
+    int rar = x < W[row][0] ? 0 : x < W[row][0] + W[row][1] ? 1 : 2;
+    int cand[NWEAPON], n = 0;
+    for (int i = 0; i < NWEAPON; i++)
+        if (WDEF[i].rar == rar) cand[n++] = i;
+    int pickw = cand[rand() % n];
+    for (int k = 0; k < 3; k++) {
+        int c = cand[rand() % n];
+        if (!weapon_is_found(c)) { pickw = c; break; }
+    }
+    return pickw;
+}
+
 int roll_weapon(int area, int bump) {
     static const float W[4][6] = {{40, 34, 18, 6, 1.6f, 0.4f}, {20, 30, 28, 15, 5, 2}, {8, 18, 30, 26, 13, 5}, {2, 8, 24, 32, 22, 12}};
     int row = area + bump;
@@ -122,11 +138,20 @@ static void fire_shot(int wid, Vector2 hand, float aim, int face, float chargeK,
         }
         if (w->proj == PJ_GRENADE && !(b->flags & WF_ARC)) b->life = b->maxLife = 0.8f;
     }
-    if (!silent) {
-        sfx_w(w->sfx, 0.55f);
-        part_add(PA_FLASH, m, (Vector2){0, 0}, 0.06f, w->cls == WC_SHOTGUN || w->cls == WC_LAUNCHER ? 5 : 3, rgba(255, 240, 190, 255));
-        glow_add(m.x, m.y, 12, cfade(col, 0.6f));
-        light_add(m.x, m.y, 60, rgba(255, 220, 160, 255));
+    if (!silent) sfx_w(w->sfx, 0.55f);
+    {
+        bool energy = w->proj == PJ_ORB || w->proj == PJ_BOLTP || w->proj == PJ_SPARK || w->cls == WC_STAFF || w->cls == WC_SPECIAL_GUN || w->cls == WC_BLASTER;
+        bool none = w->cls == WC_BOW || w->cls == WC_CROSSBOW || w->cls == WC_THROW || w->proj == PJ_FLAME || w->proj == PJ_BUBBLE;
+        int size = (w->cls == WC_SHOTGUN || w->cls == WC_LAUNCHER || w->cls == WC_SNIPER) ? 2 : (w->cls == WC_RIFLE || w->cls == WC_MG) ? 1 : 0;
+        if (!none) muzzle_flash(m, aim, size, energy ? col : BLANK);
+        bool brass = w->cls == WC_PISTOL || w->cls == WC_SMG || w->cls == WC_RIFLE || w->cls == WC_MG || w->cls == WC_SNIPER || w->cls == WC_SHOTGUN;
+        if (brass && !energy) {
+            Color cc = w->cls == WC_SHOTGUN ? rgba(210, 60, 50, 255) : rgba(232, 190, 80, 255);
+            float side = -face * frange(25, 55);
+            part_add(PA_SQUARE, hand, (Vector2){side, -frange(45, 80)}, frange(0.5f, 0.8f), w->cls == WC_SHOTGUN ? 2 : 1, cc);
+        }
+        if (!energy && !none && (w->cls == WC_SHOTGUN || w->cls == WC_SNIPER || w->cls == WC_LAUNCHER || rand() % 3 == 0))
+            part_add(PA_SMOKE, Vector2Add(m, vpolar(aim, 3)), Vector2Add(vpolar(aim, 18), (Vector2){0, -8}), 0.4f, size + 1.5f, rgba(200, 200, 205, 110));
     }
     float rk = w->cls == WC_SHOTGUN || w->cls == WC_LAUNCHER || w->cls == WC_SNIPER ? 3.5f : 1.8f;
     P.recoil = rk;
@@ -189,14 +214,14 @@ void player_weapon_update(float dt) {
         Enemy *e = nearest_enemy(P.pos, 22, -1);
         if (e && fabsf(remainderf(angle_to(P.pos, e->pos) - P.aim, 6.2832f)) < 1.4f) {
             float dm = (4 + G.area * 3) * (P.hero == 9 ? 2.f : 1.f);
-            melee_arc_hit(P.pos, P.aim, 24, 2.2f, dm, 0, P.crit, WF_MELEE);
-            P.meleeT = P.meleeDur = 0.16f;
+            melee_arc_hit(P.pos, P.aim, 26, 2.4f, dm, 0, P.crit, WF_MELEE);
+            P.meleeT = P.meleeDur = 0.2f;
             P.meleeAng = P.aim;
-            P.meleeReach = 22;
-            P.meleeArc = 2.0f;
+            P.meleeReach = 24;
+            P.meleeArc = 2.4f;
             P.meleeDir = P.meleeDir ? -P.meleeDir : 1;
             P.fireCd = 0.38f;
-            sfx(S_swing, 0.5f, 1.1f);
+            sfx(S_swing, 0.55f, 1.05f);
             return;
         }
     }
@@ -294,8 +319,8 @@ static void draw_slash(void) {
     if (P.meleeT <= 0) return;
     float k = 1.f - P.meleeT / P.meleeDur;
     int wid = P.wpn[P.wcur];
-    bool spear = WDEF[wid].cls == WC_SPEAR;
-    Color c = WDEF[wid].elem ? elem_col(WDEF[wid].elem) : rgba(255, 255, 255, 255);
+    bool spear = WDEF[wid].cls == WC_SPEAR || WDEF[wid].cls == WC_FIST || WDEF[wid].cls == WC_DAGGER;
+    Color c = WDEF[wid].elem && (WDEF[wid].flags & WF_MELEE) ? elem_col(WDEF[wid].elem) : rgba(255, 255, 255, 255);
     if (spear) {
         Vector2 a = Vector2Add(P.pos, vpolar(P.meleeAng, 6));
         Vector2 b = Vector2Add(P.pos, vpolar(P.meleeAng, P.meleeReach * (0.4f + 0.6f * k)));
@@ -323,10 +348,11 @@ void player_weapon_draw(void) {
     Vector2 hand = player_hand();
     float ang = P.aim;
     bool flipY = P.face < 0;
-    if (P.meleeT > 0 && is_melee(w)) {
+    if (P.meleeT > 0) {
         float k = 1.f - P.meleeT / P.meleeDur;
-        if (w->cls == WC_SPEAR) {
-            hand = Vector2Add(hand, vpolar(P.meleeAng, sinf(k * 3.14159f) * 10));
+        if (w->cls == WC_SPEAR || w->cls == WC_FIST || w->cls == WC_DAGGER) {
+            hand = Vector2Add(hand, vpolar(P.meleeAng, sinf(k * 3.14159f) * (w->cls == WC_SPEAR ? 10 : 7)));
+            ang = P.meleeAng;
         } else {
             float a0 = P.meleeAng - P.meleeArc * 0.5f * P.meleeDir, a1 = P.meleeAng + P.meleeArc * 0.5f * P.meleeDir;
             ang = a0 + (a1 - a0) * fminf(1, k * 1.6f);
@@ -527,9 +553,9 @@ void pickups_draw(void) {
             if (k->price > 0) {
                 char b[16];
                 snprintf(b, sizeof b, "%d", k->price);
-                int w = text_w(b, 10);
-                spr(G_COIN, k->pos.x - w / 2 - 5, k->pos.y + 9, false, WHITE);
-                text(b, k->pos.x - w / 2 + 1 - icam.x, k->pos.y + 5 - icam.y, 10, P.gold >= k->price ? rgba(255, 230, 120, 255) : rgba(255, 110, 110, 255));
+                int w = tiny_w(b, 1);
+                spr(G_COIN, k->pos.x - w / 2.f - 3, k->pos.y + 10, false, WHITE);
+                tiny_num(b, (int)(k->pos.x - icam.x - w / 2.f + 2), (int)(k->pos.y + 8 - icam.y), P.gold >= k->price ? rgba(255, 230, 120, 255) : rgba(255, 110, 110, 255), 1);
             }
         } break;
         }
@@ -565,7 +591,7 @@ void chest_open(Chest *c) {
     case CH_WEAPON:
     case CH_IRON:
     case CH_BOSS: {
-        int wid = roll_weapon(G.area, c->kind == CH_WEAPON ? 0 : 1);
+        int wid = c->kind == CH_WEAPON ? roll_weapon_basic(G.area) : roll_weapon(G.area, 1);
         for (int i = 0; i < MAX_FW; i++)
             if (!fw[i].on) { fw[i] = (FloorWpn){true, wid, 0, {p.x, p.y + 12}, 0, 6, 120}; break; }
         if (c->kind == CH_BOSS) { coins_burst(p, 8 + G.area * 4); sfx(S_coins, 0.6f, 0.9f); }
