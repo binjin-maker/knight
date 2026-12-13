@@ -91,10 +91,61 @@ BIOMES = [
     dict(key="volcano", A="4a3a3a", B="443434", seam="2b2020", cap="3a2a2a", face="5a3d35", mortar="2e1b17", acc="ff7a2a", detail="5e4646"),
     dict(key="castle", A="8a8a96", B="7f7f8b", seam="5c5c68", cap="6b6b7a", face="9a9aa8", mortar="5a5a66", acc="c23b3b", detail="9c9caa"),
     dict(key="lab", A="5d6b7a", B="566373", seam="3a4552", cap="3e4a57", face="6f8094", mortar="404c5a", acc="4ff0ff", detail="7a8a9c"),
+    dict(key="hall", A="8e5c3a", B="875739", seam="55331f", cap="4a3226", face="6e2430", mortar="4a1a20", acc="e8b84a", detail="a0704a"),
 ]
 NB = len(BIOMES)
 
+def hall_wall(var):
+    im = new(16, 48); p = im.load()
+    paper, stripe, motif, gold = hx("6e2430"), hx("762838"), hx("8e3c48"), hx("c09a4a")
+    for x in range(16):
+        p[x, 0] = hx("2a1810"); p[x, 1] = hx("d4ac58") if x % 4 else hx("a8843c"); p[x, 2] = hx("8a5a32"); p[x, 3] = hx("4e3220")
+        for y in range(4, 30):
+            r = (y - 4) % 12
+            c = stripe if x in (0, 8) else paper
+            if (r == 0 or r == 2) and x == 4: c = motif
+            if r == 1 and x in (3, 5): c = motif
+            if r == 1 and x == 4: c = gold
+            if (r == 6 or r == 8) and x == 12: c = motif
+            if r == 7 and x in (11, 13): c = motif
+            if r == 7 and x == 12: c = gold
+            if y == 4: c = shade(c, 0.7)
+            p[x, y] = c
+        p[x, 30] = hx("3e1a20"); p[x, 31] = hx("b07c48"); p[x, 32] = hx("7a4e2c"); p[x, 33] = hx("4a2e1c")
+        for y in range(34, 44):
+            lx = x % 8
+            if lx in (0, 7) or y in (34, 43): c = hx("5a3a22")
+            elif lx == 1 or y == 35: c = hx("82583a")
+            elif lx == 6 or y == 42: c = hx("4e3220")
+            else: c = hx("6c4430") if (y + var) % 5 else hx("664030")
+            p[x, y] = c
+        p[x, 44] = hx("3a2418"); p[x, 45] = hx("6e4628"); p[x, 46] = hx("5a3a22"); p[x, 47] = hx("2a1810")
+    return im
+
+def plank_tile(b, alt, var):
+    r = rng_for(f"plank{alt}{var}")
+    base = hx(b["B"] if alt else b["A"]); seam = hx(b["seam"])
+    im = new(16, 16); p = im.load()
+    for pl in range(4):
+        pc = lift(base, (-6, 4, -2, 7)[(pl + alt * 2 + var) % 4])
+        for yy in range(3):
+            for x in range(16):
+                p[x, pl * 4 + yy] = lift(pc, 5) if yy == 0 else pc if yy == 1 else lift(pc, -5)
+        for x in range(16): p[x, pl * 4 + 3] = seam
+        for _ in range(r.randint(1, 2)):
+            gx, gy, gl = r.randint(0, 13), pl * 4 + r.randint(0, 2), r.randint(2, 5)
+            for k in range(gl):
+                if gx + k < 16: p[gx + k, gy] = lift(pc, -13)
+        if r.random() < 0.3:
+            jx = r.randint(1, 14)
+            for yy in range(3): p[jx, pl * 4 + yy] = seam
+            p[jx + 1, pl * 4] = lift(pc, 14)
+        if var == 5 and pl == 2:
+            kx = r.randint(4, 11); p[kx, pl * 4 + 1] = lift(pc, -26); p[kx + 1, pl * 4 + 1] = lift(pc, -16)
+    return im
+
 def floor_tile(b, alt, var):
+    if b["key"] == "hall": return plank_tile(b, alt, var)
     r = rng_for(f"floor{b['key']}{alt}{var}")
     base = hx(b["B"] if alt else b["A"])
     seam = hx(b["seam"])
@@ -162,6 +213,8 @@ def floor_tile(b, alt, var):
     return im
 
 def wall_face(b, var):
+    if b["key"] == "hall":
+        return hall_wall(var).crop((0, 40, 16, 48))
     r = rng_for(f"face{b['key']}{var}")
     face = hx(b["face"]); mortar = hx(b["mortar"])
     im = new(16, 8); p = im.load()
@@ -408,7 +461,8 @@ for b in BIOMES:
     elif k == "swamp": crate = make_crate(hx("8a7a4a"), hx("6b5c34"), hx("4a5a2a"), k); s1 = make_mushroom(); s2 = make_stump()
     elif k == "volcano": crate = make_crate(hx("6a4a3a"), hx("553a2c"), hx("aa4a2a"), k); s1 = make_lavarock(); s2 = make_pillar(hx("4a3a3a"), hx("6a5050"), hx("2e2222"))
     elif k == "castle": crate = make_crate(hx("b08050"), hx("8e643c"), hx("5a5a66"), k); s1 = make_weaponrack(); s2 = make_pillar(hx("a0a0ae"), hx("c4c4d0"), hx("6e6e7c"))
-    else: crate = make_crate(hx("7a8696"), hx("5f6a78"), hx("e0c040"), k); s1 = make_server(); s2 = make_pillar(hx("5a6676"), hx("7c8a9c"), hx("3c4652"))
+    elif k == "lab": crate = make_crate(hx("7a8696"), hx("5f6a78"), hx("e0c040"), k); s1 = make_server(); s2 = make_pillar(hx("5a6676"), hx("7c8a9c"), hx("3c4652"))
+    else: crate = make_crate(hx("b8864f"), hx("9a6a3c"), hx("6b4426"), k); s1 = make_weaponrack(); s2 = make_pillar(hx("a0a0ae"), hx("c4c4d0"), hx("6e6e7c"))
     barrel = make_barrel(hx("c8402e"), hx("5a2a22"), hx("ffd23a"))
     OBST.append((crate, s1, s2, barrel))
 for bi in range(NB):
@@ -437,7 +491,8 @@ def decor_set(b):
     elif k == "swamp": out = [tuft(hx("9fbf3f"), hx("6f8a2f")), puddle(hx("3f6a5a")), make_mushroom().resize((6, 5), Image.NEAREST), pebbles(hx("6b7a4a")), ascii_img([".ggg.", "gGGGg", ".ggg."], {"g": hx("4f8a5a"), "G": hx("7fc08a")}), crack(hx("3d4628"))]
     elif k == "volcano": out = [crack(hx("ff6a1a")), pebbles(hx("2b2020")), ascii_img([".o.", "oOo", ".o."], {"o": hx("ff6a1a"), "O": hx("ffd27a")}), crack(hx("2b2020")), pebbles(hx("6a4a40")), bones()]
     elif k == "castle": out = [crack(hx("5c5c68")), pebbles(hx("a0a0ae")), ascii_img(["rrrrrr", "ryyyyr", "rrrrrr"], {"r": hx("9a2a2a"), "y": hx("d8b040")}), bones(), pebbles(hx("6e6e7c")), crack(hx("6a6a78"))]
-    else: out = [ascii_img(["pppp", "pwwp", "pppp"], {"p": hx("e8eef4"), "w": hx("9aa8b8")}), crack(hx("3a4552")), ascii_img(["y.y.y.y", ".y.y.y."], {"y": hx("e0c040")}), pebbles(hx("8a9aac")), ascii_img(["c..c", ".cc.", "c..c"], {"c": hx("4ff0ff")}), crack(hx("2f3844"))]
+    elif k == "lab": out = [ascii_img(["pppp", "pwwp", "pppp"], {"p": hx("e8eef4"), "w": hx("9aa8b8")}), crack(hx("3a4552")), ascii_img(["y.y.y.y", ".y.y.y."], {"y": hx("e0c040")}), pebbles(hx("8a9aac")), ascii_img(["c..c", ".cc.", "c..c"], {"c": hx("4ff0ff")}), crack(hx("2f3844"))]
+    else: out = [pebbles(hx("6a4630")), crack(hx("55331f")), pebbles(hx("a0704a")), crack(hx("55331f")), pebbles(hx("6a4630")), crack(hx("55331f"))]
     return out
 for bi, b in enumerate(BIOMES):
     group(f"DECOR{bi}", decor_set(b))
@@ -1179,6 +1234,28 @@ CRAB = [
 ]
 enemy("crab", [CRAB, [r.replace("occo.", ".occo") for r in CRAB]], {"r": hx("e05a3a"), "R": hx("a03a22"), "c": hx("ff8a5a")})
 
+DUMMY1 = [
+    "....oooooo......",
+    "...ossssssо.....".replace("о", "o"),
+    "...osxsxsso.....",
+    "...ossxsxso.....",
+    "...osssssso.....",
+    "....oooooo......",
+    "..oooyyyyooo....",
+    ".oyyyrrrryyyo...",
+    ".oyyrwwwwryyo...",
+    "..oyrwrrwryo....",
+    "..oyrwwwwryo....",
+    "..oyyrrrryyo....",
+    "...oyyyyyyo.....",
+    ".....obbo.......",
+    ".....obbo.......",
+    "...oobbbboo.....",
+]
+DUMMY1 = [r[:16] for r in DUMMY1]
+DUMMY2 = ["................"] + DUMMY1[:-1]
+enemy("dummy", [DUMMY1, DUMMY2], {"s": hx("c8a868"), "x": hx("3a2414"), "y": hx("d8b860"), "r": hx("c83a3a"), "w": hx("f0ece0"), "b": hx("6a4428")}, 7, 15)
+
 # ---------------------------------------------------------------- bosses (32x32)
 def boss(key, rows, pal, frames=None):
     P = {"o": OUTLINE, "e": hx("1b1424"), "w": hx("ffffff")}
@@ -1818,6 +1895,278 @@ def candelabra(f):
     rows[0] = rows[0] if f == 0 else "f..f..f"[:7]
     return outline(ascii_img(rows, {"f": fl, "w": hx("f4f0e0"), "g": hx("c8a040")}))
 group("CANDLE", [candelabra(0), candelabra(1)], "bc")
+
+# ---------------------------------------------------------------- the hall (lobby) furniture
+def bricks(p, x0, y0, x1, y1, lo, hi, mortar, seed):
+    r = rng_for(seed)
+    for y in range(y0, y1):
+        for x in range(x0, x1):
+            row = (y - y0) // 4
+            off = 3 if row % 2 else 0
+            if (y - y0) % 4 == 3 or (x - x0 + off) % 6 == 5: c = mortar
+            else: c = lift(lo if ((x - x0 + off) // 6 + row) % 2 else hi, r.randint(-4, 4))
+            p[x, y] = c
+
+def fireplace():
+    W, H = 36, 58
+    im = new(W, H); p = im.load()
+    lo, hi, mortar = hx("8c8278"), hx("9e948a"), hx("5c554e")
+    bricks(p, 5, 0, 31, 26, lo, hi, mortar, "chim")
+    for y in range(0, 26): p[5, y] = lift(hi, 16); p[30, y] = shade(lo, 0.7)
+    for x in range(5, 31): p[x, 0] = hx("6a625a")
+    for (sx0, sy0, sx1, sy1) in ((10, 6, 26, 21), (26, 6, 10, 21)):
+        n = 16
+        for k in range(n + 1):
+            x = round(sx0 + (sx1 - sx0) * k / n); y = round(sy0 + (sy1 - sy0) * k / n)
+            p[x, y] = hx("e0e4ec") if k > 3 else hx("8a5a32")
+            if k <= 3: p[x, y] = hx("c8a040")
+    for y in range(9, 19):
+        for x in range(14, 23):
+            dx = abs(x - 18); dy = y - 9
+            if dx <= 4 - max(0, dy - 5) // 1 and not (dy > 6 and dx > 9 - dy):
+                edge = dx == 4 - max(0, dy - 5) or y == 9 or dy == 9
+                p[x, y] = hx("e8b84a") if edge else hx("9a2a2a") if dx > 1 else hx("e8b84a") if dy in (3, 4) else hx("9a2a2a")
+    for x in range(W):
+        p[x, 26] = hx("b07c48"); p[x, 27] = hx("7a4e2c"); p[x, 28] = hx("7a4e2c"); p[x, 29] = hx("4a2e1c")
+    for cx in (7, 28):
+        p[cx, 25] = hx("f0e8d0"); p[cx, 24] = hx("f0e8d0"); p[cx, 23] = hx("ffd84a"); p[cx, 22] = hx("ff9a2a")
+    bricks(p, 0, 30, W, 56, lo, hi, mortar, "box")
+    for y in range(30, 56): p[0, y] = lift(hi, 16); p[W - 1, y] = shade(lo, 0.7)
+    for y in range(37, 56):
+        for x in range(9, 27):
+            if y < 39 and (x < 11 or x > 24): continue
+            if y == 37 and (x < 12 or x > 23): continue
+            t = (y - 37) / 18
+            p[x, y] = mix(hx("120c10"), hx("2a1c1c"), t)
+    for x in range(8, 28):
+        if p[x, 36][3] and x in range(11, 25): p[x, 36] = hx("4a423c")
+    for x in range(W):
+        p[x, 56] = hx("b0a496"); p[x, 57] = hx("7e7266")
+    return outline(im)
+
+def fire(f):
+    r = rng_for(f"fire{f}")
+    W, H = 16, 13
+    im = new(W, H); p = im.load()
+    for x in range(W):
+        h = int(4 + 7 * math.sin((x + 0.5) / W * math.pi) * r.uniform(0.7, 1.15))
+        for k in range(h):
+            y = H - 1 - k
+            t = k / max(h, 1)
+            p[x, y] = hx("fff6c8") if t < 0.25 and 4 < x < 12 else hx("ffd84a") if t < 0.5 else hx("ff8a24") if t < 0.8 else hx("d8401a")
+    for x in range(2, 14): p[x, H - 1] = hx("5a3a22") if x % 3 else hx("3a2414")
+    return im
+
+def bookshelf(v):
+    r = rng_for(f"shelf{v}")
+    W, H = 20, 34
+    im = new(W, H); p = im.load()
+    wood, hi, dark = hx("5e3c24"), hx("7a5030"), hx("24140e")
+    for y in range(H):
+        for x in range(W):
+            p[x, y] = wood if x in (0, 1, W - 2, W - 1) or y in (0, 1, 2) or y >= H - 3 else dark
+    for x in range(W): p[x, 0] = hi
+    for y in range(H): p[0, y] = hi
+    cols = [hx("b83a3a"), hx("3a6ab8"), hx("4f9a3e"), hx("8a4ab8"), hx("d8b050"), hx("c87a3a"), hx("e8e0d0"), hx("2e8a8a")]
+    for sh in range(4):
+        y0 = 3 + sh * 7
+        for x in range(2, W - 2): p[x, y0 + 6] = wood
+        x = 2
+        while x < W - 2:
+            if r.random() < 0.1: x += 1; continue
+            bw = r.choice([1, 2, 2])
+            bh = r.randint(3, 6)
+            c = r.choice(cols)
+            for xx in range(x, min(W - 2, x + bw)):
+                for yy in range(y0 + 6 - bh, y0 + 6): p[xx, yy] = c if xx == x else shade(c, 0.78)
+                p[xx, y0 + 6 - bh] = lift(c, 34)
+                if bh >= 5: p[xx, y0 + 6 - bh + 2] = hx("e8c860") if xx == x else hx("b89a48")
+            x += bw
+    for x in range(2, W - 2): p[x, H - 3] = shade(wood, 0.8)
+    return outline(im)
+
+def window():
+    W, H = 28, 26
+    im = new(W, H); p = im.load()
+    fr, s1, s2 = hx("5a3a24"), hx("16204a"), hx("34508a")
+    for y in range(2, 22):
+        for x in range(6, 22):
+            if x in (6, 21) or y in (2, 21) or x == 13 or x == 14 or y == 11: p[x, y] = fr
+            else: p[x, y] = mix(s1, s2, (y - 2) / 20)
+    for (mx, my) in ((9, 5), (10, 5), (9, 6), (10, 6), (8, 6)): p[mx, my] = hx("f4f0d0")
+    p[11, 5] = hx("c8c4a8"); p[11, 6] = hx("c8c4a8")
+    for (sx, sy) in ((18, 4), (16, 8), (19, 14), (9, 16), (17, 18), (11, 13)): p[sx, sy] = hx("e8f0ff")
+    for x in range(4, 24): p[x, 22] = hx("b07c48"); p[x, 23] = hx("7a4e2c"); p[x, 24] = hx("4a2e1c")
+    for side in (0, 1):
+        for y in range(0, 25):
+            for k in range(6):
+                x = k if side == 0 else W - 1 - k
+                if y > 18 and k > 3 - (y - 19) // 2: continue
+                c = hx("9a2a2a") if k % 3 != 1 else hx("7a1e1e")
+                if k == 4: c = hx("b83a3a")
+                p[x, y] = c
+        tie = 15
+        for k in range(5):
+            x = k if side == 0 else W - 1 - k
+            p[x, tie] = hx("e8b84a")
+    for x in range(W):
+        p[x, 0] = hx("7a1e1e"); p[x, 1] = hx("e8b84a") if x % 3 else hx("c8a040")
+    return outline(im)
+
+def painting(v):
+    W, H = 18, 14
+    im = new(W, H); p = im.load()
+    for y in range(H):
+        for x in range(W):
+            if x in (0, W - 1) or y in (0, H - 1): p[x, y] = hx("a07a28")
+            elif x in (1, W - 2) or y in (1, H - 2): p[x, y] = hx("e0b850")
+            else:
+                if v == 0:
+                    c = hx("8ac0e8") if y < 6 else hx("5a9a46") if y < 9 + (x % 4 == 0) else hx("3e7a32")
+                    if 5 <= y <= 8 and 9 <= x <= 13 and y >= 5 + abs(x - 11): c = hx("7a8a9a")
+                else:
+                    c = hx("241e40") if y < 8 else hx("1a1630")
+                    if 4 <= y <= 10 and 6 <= x <= 11 and not (y == 4 and x % 2): c = hx("3a3458")
+                    if y == 7 and x in (8, 9): c = hx("ffd84a")
+                p[x, y] = c
+    if v == 0: p[4, 3] = hx("fff6a0"); p[5, 3] = hx("fff6a0"); p[4, 4] = hx("fff6a0")
+    else:
+        for (sx, sy) in ((3, 3), (13, 3), (15, 6)): p[sx, sy] = hx("ffffff")
+        p[14, 3] = hx("f4f0d0")
+    return outline(im)
+
+def banner(col, emb):
+    rows = ["bbbbbbbbbb", ".cccccccc.", ".cccccccc.", ".ccceeccc.", ".cceeeecc.", ".ccceeccc.", ".cccecccc.", ".cccecccc.",
+            ".cccccccc.", ".cccccccc.", ".tttttttt.", ".cccccccc.", ".cccccccc.", ".ccc..ccc.", ".cc....cc.", ".c......c."]
+    return outline(ascii_img(rows, {"b": hx("8a6a3a"), "c": col, "e": emb, "t": hx("e8b84a")}))
+
+def sconce(f):
+    rows = ["...f...", "..fFf..", "..fYf..", "...w...", "...w...", ".ggggg.", "..GGG..", "...g...", "..ggg..", "..GGG.."] if f == 0 else \
+           [".......", "...f...", "..fFf..", "...w...", "...w...", ".ggggg.", "..GGG..", "...g...", "..ggg..", "..GGG.."]
+    return outline(ascii_img(rows, {"f": hx("ff9a2a"), "F": hx("ffd84a"), "Y": hx("fff6c8"), "w": hx("f0e8d0"), "g": hx("d8b050"), "G": hx("8a6a28")}))
+
+def plant(v):
+    if v == 0:
+        rows = ["......g.......", "..g..gGg..g...", ".gGg.gGg.gGg..", "..gGggGggGg...", "g..gGgGgGg..g.", "GggggGGGgggGg.", ".gGgGgGgGgGg..",
+                "..ggGgGgGgg...", "gGgggGGGgggGg.", ".gGgGgGgGgGg..", "...ggGGGgg....", "....gGGGg.....", ".....ggg......", "....oooooo....",
+                "...oOOOOOOo...", "...oOOOOOOo...", "....oOOOOo....", "....oOOOOo....", ".....oooo....."]
+    else:
+        rows = ["....gg......", "..gGGgg.....", ".gGgGGgGg...", "gGgGgGGgGg..", ".gGGgGgGGg..", "..ggGgGgg...", "...gGGg.....", "...oooooo...",
+                "..oOOOOOOo..", "..oOOOOOOo..", "...oOOOOo...", "....oooo...."]
+    return outline(ascii_img(rows, {"g": hx("3f8a3a"), "G": hx("7cc75a"), "o": hx("7a3e22"), "O": hx("b5603f")}))
+
+def pedestal(lit):
+    W, H = 18, 10
+    im = new(W, H); p = im.load()
+    cx = (W - 1) / 2
+    for x in range(W):
+        dx = (x - cx) / (W / 2)
+        if abs(dx) > 1: continue
+        hh = 3.2 * math.sqrt(max(0, 1 - dx * dx))
+        ytop, ybot = 3 - hh, 3 + hh
+        for y in range(H):
+            if ytop - 0.5 <= y <= ybot + 0.5:
+                c = hx("a49fb8") if y <= ytop + 1 else hx("8a84a0")
+                if y >= ybot - 0.6: c = hx("e8b84a") if lit else hx("b08a3a")
+                p[x, y] = c
+            elif ybot + 0.5 < y <= ybot + 4.5:
+                p[x, y] = hx("5e5870") if abs(dx) < 0.55 else hx("4e485e")
+    return outline(im)
+
+def target_board():
+    rows = ["...rrrr...", "..rwwwwr..", ".rwrrrrwr.", ".rwrwwrwr.", ".rwrwwrwr.", ".rwrrrrwr.", "..rwwwwr..", "...rrrr...", "....bb....", "....bb....", "...b..b...", "..b....b.."]
+    return outline(ascii_img(rows, {"r": hx("c83a3a"), "w": hx("f0ece0"), "b": hx("6a4428")}))
+
+def lectern():
+    rows = ["wwwwwwwwww", "wwkwwwwkww", "wwkwwwwkww", "rrrrrrrrrr", ".bbbbbbbb.", "...bbbb...", "...bBbb...", "...bBbb...", "...bBbb...", "...bBbb...", "..bbbbbb..", ".bbbbbbbb."]
+    return outline(ascii_img(rows, {"w": hx("f4f0e0"), "k": hx("8a8070"), "r": hx("8a2433"), "b": hx("7a4e2c"), "B": hx("5a3620")}))
+
+def clock():
+    rows = ["...bbbb...", "..bBBBBb..", ".bbbbbbbb.", ".bwwwwwwb.", ".bwwkwwwb.", ".bwwkwwwb.", ".bwwwkkwb.", ".bwwwwwwb.", ".bbbbbbbb.",
+            "..bbbbbb..", "..bddddb..", "..bdgddb..", "..bdgddb..", "..bdgddb..", "..bdgddb..", "..bdgddb..", "..bdOOdb..", "..bdOOdb..",
+            "..bddddb..", "..bddddb..", "..bbbbbb..", "..bBbbBb..", "..bbbbbb..", ".bbbbbbbb.", ".bBBBBBBb.", "bbbbbbbbbb"]
+    return outline(ascii_img(rows, {"b": hx("6a4428"), "B": hx("8a5a32"), "w": hx("f4f0e0"), "k": hx("2a2028"), "d": hx("2a1810"), "g": hx("c8a040"), "O": hx("e8c050")}))
+
+def big_rug():
+    W, H = 176, 104
+    main, trim, dark, blue, blue2 = hx("7a2030"), hx("e0b04a"), hx("3e0e18"), hx("2a5a7a"), hx("1e4460")
+    im = new(W, H); p = im.load()
+    cx, cy = (W - 1) / 2, (H - 1) / 2
+    for y in range(H):
+        for x in range(2, W - 2):
+            edge = min(x - 2, y, W - 3 - x, H - 1 - y)
+            dx, dy = abs(x - cx), abs(y - cy)
+            if edge == 0: c = dark
+            elif edge <= 3: c = trim if (x + y) % 6 else lift(trim, -40)
+            elif edge == 4: c = dark
+            elif edge <= 8:
+                c = blue2 if ((x + y) // 2) % 4 == 0 or ((x - y) // 2) % 4 == 0 else blue
+                if edge == 6 and (x % 8 == 0 or y % 8 == 0): c = trim
+            elif edge == 9: c = dark
+            else:
+                c = main
+                if (x + y) % 14 == 0 or (x - y) % 14 == 0: c = lift(main, -14)
+                dd = dx * 0.55 + dy
+                if dd < 6: c = trim
+                elif dd < 7.5: c = dark
+                elif dd < 21:
+                    c = blue
+                    if abs(dd - 14) < 0.7: c = trim
+                elif dd < 23: c = trim
+                elif dd < 24: c = dark
+                for (kx, ky) in ((10, 10), (W - 11, 10), (10, H - 11), (W - 11, H - 11)):
+                    cd = abs(x - kx) * 0.55 + abs(y - ky)
+                    if cd < 13: c = blue if cd < 11.5 else trim
+                    if cd < 4: c = trim
+            p[x, y] = c
+    for y in range(1, H - 1, 2):
+        for x in (0, 1, W - 2, W - 1): p[x, y] = hx("e8e0c8")
+    return im
+
+def dais():
+    W, H = 52, 30
+    im = new(W, H); p = im.load()
+    for y in range(H):
+        for x in range(W):
+            d = ((x - (W - 1) / 2) / (W / 2)) ** 2 + ((y - (H - 1) / 2) / (H / 2)) ** 2
+            if d <= 1.0:
+                c = hx("5a5468") if d > 0.86 else hx("7a7490") if d > 0.8 else hx("6a6480")
+                ang = math.atan2(y - (H - 1) / 2, (x - (W - 1) / 2) * H / W)
+                if 0.5 < d < 0.6 and int(ang * 6) % 2 == 0: c = hx("6ac8ff")
+                if 0.18 < d < 0.24: c = hx("9ae0ff")
+                p[x, y] = c
+    return outline(im)
+
+def stone_statue(im):
+    st = [hx("3e3a46"), hx("5e5a68"), hx("86828f"), hx("b4b0bc"), hx("d4d0da")]
+    out = im.copy(); p = out.load()
+    for y in range(out.height):
+        for x in range(out.width):
+            c = p[x, y]
+            if c[3] == 0 or c[:3] == OUTLINE[:3]: continue
+            lum = (c[0] * 0.3 + c[1] * 0.59 + c[2] * 0.11) / 255
+            p[x, y] = st[min(4, int(lum * 5))]
+    return out
+
+group("HALLWALL", [hall_wall(0), hall_wall(1)], 0, 0)
+group("FIREPLACE", [fireplace()], "bc")
+group("FIRE", [fire(i) for i in range(3)], "bc")
+group("BOOKSHELF", [bookshelf(0), bookshelf(1)], "bc")
+group("WINDOW", [window()], "bc")
+group("PAINTING", [painting(0), painting(1)], "bc")
+group("BANNER", [banner(hx("9a2a2a"), hx("e8b84a")), banner(hx("2a4a8a"), hx("e8e8f0"))], "bc")
+group("SCONCE", [sconce(0), sconce(1)], "bc")
+group("PLANT", [plant(0), plant(1)], "bc")
+group("PEDESTAL", [pedestal(False), pedestal(True)], "bc")
+group("TARGET", [target_board()], "bc")
+group("LECTERN", [lectern()], "bc")
+group("CLOCK", [clock()], "bc")
+group("HALLRUG", [big_rug()], 0, 0)
+group("DAIS", [dais()], None, None)
+_hs = []
+for _hn in HERO_NAMES:
+    _hs.append(stone_statue(sprites[groups["HERO_" + _hn][0]][1]))
+group("HSTATUE", _hs, 8, 15)
 
 # ---------------------------------------------------------------- logo
 FONT5 = {
@@ -2506,7 +2855,7 @@ with open(OUT_H, "w") as f:
     f.write("};\n")
     for k, (base, n) in groups.items():
         f.write(f"#define G_{k} {base}\n#define G_{k}_N {n}\n")
-    f.write(f"#define NBIOME {NB}\n")
+    f.write(f"#define NBIOME {NB - 1}\n#define HALL_BIOME {NB - 1}\n")
     f.write("enum { " + ", ".join(f"PJS_{k.upper()}" for k in PROJ_KEYS) + ", PJS_COUNT };\n")
     f.write("static const char *const HERO_SPR_NAMES[] = {" + ",".join(f'"{n}"' for n in HERO_NAMES) + "};\n")
     f.write(f"#define NHERO_SPR {len(HERO_NAMES)}\n")

@@ -153,6 +153,8 @@ void damage_enemy(Enemy *e, float dmg, int elem, bool crit, Vector2 kdir, float 
     e->flash = 0.06f;
     if (d->flags & EF_DUMMY) {
         e->dmgTaken += dmg;
+        e->aux[2] += dmg;
+        e->aux[4] = 0.45f;
         return;
     }
     e->hp -= dmg;

@@ -163,28 +163,43 @@ void draw_prop(Prop *pr) {
         }
     } break;
     case PR_HERO: {
-        if (pr->sub == P.hero) {
-            spr(G_SHADOW, x, y + 1, false, rgba(255, 255, 255, 50));
+        bool mine = pr->sub == P.hero;
+        bool near = vdist(P.pos, pr->pos) < 24;
+        spr(G_PEDESTAL + (mine || near), x, y + 4, false, WHITE);
+        if (mine) {
+            float p = 0.5f + 0.5f * sinf(gtime * 3);
+            glow_add(x, y, 12, rgba(255, 220, 120, (int)(60 + 60 * p)));
+            if (fmodf(gtime + pr->sub, 0.4f) < 0.017f) part_add(PA_DOT, (Vector2){x + frange(-7, 7), y}, (Vector2){0, -14}, 0.8f, 1, rgba(255, 230, 150, 255));
             break;
         }
         int base = G_HERO_VANGUARD + pr->sub * G_HERO_VANGUARD_N;
         bool unlocked = SD.unlocked & (1u << pr->sub);
-        spr(G_SHADOW, x, y + 1, false, rgba(255, 255, 255, 90));
         int f = ((int)(gtime * 2 + pr->sub)) % 2;
         bool flip = P.pos.x < x;
         if (unlocked) spr(base + f, x, y, flip, WHITE);
         else {
-            spr_solid(base, x, y, flip, rgba(30, 22, 44, 255));
+            spr(G_HSTATUE + pr->sub, x, y, flip, WHITE);
             char b[16];
             snprintf(b, sizeof b, "%d", HDEF[pr->sub].price);
             int w = tiny_w(b, 1);
-            spr(G_GEM, x - w / 2.f - 5, y + 7, false, WHITE);
-            tiny_num(b, (int)(x - icam.x - w / 2 + 2), (int)(y - icam.y + 5), rgba(140, 210, 255, 255), 1);
+            DrawRectangle((int)(x - icam.x - w / 2.f - 8), (int)(y - icam.y + 6), w + 14, 8, rgba(30, 22, 40, 220));
+            spr(G_GEM, x - w / 2.f - 3, y + 11, false, WHITE);
+            tiny_num(b, (int)(x - icam.x - w / 2.f + 3), (int)(y - icam.y + 7), rgba(140, 210, 255, 255), 1);
         }
-        if (vdist(P.pos, pr->pos) < 24) DrawRectangleLines((int)(x - icam.x) - 9, (int)(y - icam.y) - 17, 18, 19, rgba(255, 214, 90, 200));
+        if (near && unlocked) glow_add(x, y - 6, 14, rgba(255, 220, 120, 50));
     } break;
     case PR_DECOR: {
         bool candle = pr->sub == G_CANDLE;
+        if (pr->sub == G_FIREPLACE) {
+            spr(G_FIREPLACE, x, y, false, WHITE);
+            int f = ((int)(gtime * 9)) % 3;
+            spr(G_FIRE + f, x, y - 3, false, WHITE);
+            float fl = 0.85f + 0.15f * sinf(gtime * 9) * sinf(gtime * 5.3f);
+            glow_add(x, y - 8, 20 * fl, rgba(255, 150, 60, 140));
+            light_add(x, y + 4, 170 * fl, rgba(255, 170, 100, 255));
+            if (fmodf(gtime, 0.12f) < 0.017f) part_add(PA_EMBER, (Vector2){x + frange(-6, 6), y - 8}, (Vector2){frange(-8, 8), -frange(20, 40)}, 0.9f, 1, rgba(255, 170, 60, 255));
+            break;
+        }
         spr(G_SHADOW, x, y + 1, false, rgba(255, 255, 255, 70));
         spr(pr->sub + (candle ? (((int)(gtime * 6 + x)) & 1) : 0), x, y, false, WHITE);
         if (candle) {
@@ -196,13 +211,12 @@ void draw_prop(Prop *pr) {
         }
     } break;
     case PR_CODEX: {
-        float sx = x - icam.x, sy = y - icam.y;
-        DrawRectangle((int)sx - 6, (int)sy - 8, 12, 9, rgba(30, 20, 30, 255));
-        DrawRectangle((int)sx - 5, (int)sy - 7, 10, 8, rgba(120, 90, 70, 255));
-        int bk = weapon_by_name("Spellbook");
-        spr_rot(WDEF[bk].spr, x - 1, y - 12 + sinf(gtime * 2), 0, false, WHITE);
-        glow_add(x, y - 12, 14, rgba(190, 120, 255, 90));
-        light_add(x, y - 8, 70, rgba(200, 150, 255, 255));
+        spr(G_SHADOW, x, y + 1, false, rgba(255, 255, 255, 70));
+        spr(G_LECTERN, x, y, false, WHITE);
+        float p = 0.6f + 0.4f * sinf(gtime * 2.5f);
+        glow_add(x, y - 13, 10, rgba(190, 140, 255, (int)(90 * p)));
+        light_add(x, y - 10, 70, rgba(200, 160, 255, 255));
+        if (fmodf(gtime, 0.35f) < 0.017f) part_add(PA_DOT, (Vector2){x + frange(-4, 4), y - 14}, (Vector2){0, -10}, 0.9f, 1, rgba(210, 170, 255, 255));
     } break;
     }
 }
@@ -420,8 +434,8 @@ static void draw_world_scene(void) {
     parts_draw(true);
     dnums_draw();
     gfx_draw_glows();
-    float amb = G.state == ST_LOBBY ? 0.88f : AMBIENT[curBiome];
-    Color ac = G.state == ST_LOBBY ? rgba(255, 240, 225, 255) : AMBCOL[curBiome];
+    float amb = G.state == ST_LOBBY ? 0.64f : AMBIENT[curBiome];
+    Color ac = G.state == ST_LOBBY ? rgba(255, 215, 175, 255) : AMBCOL[curBiome];
     gfx_lighting(amb, ac);
 }
 
@@ -431,6 +445,7 @@ int main(void) {
     save_read();
     SetConfigFlags(FLAG_WINDOW_RESIZABLE | FLAG_VSYNC_HINT);
     InitWindow(1280, 720, "Knightshade");
+    if (getenv("KS_WIN")) { int ww = 1280, wh = 720; sscanf(getenv("KS_WIN"), "%dx%d", &ww, &wh); SetWindowSize(ww, wh); }
     SetWindowMinSize(480, 270);
     SetExitKey(KEY_NULL);
     SetTargetFPS(144);
@@ -464,6 +479,7 @@ int main(void) {
             game_to_lobby(); update_camera(0, true);
             if (strstr(testMode, "codex")) { G.codexOpen = 1; for (int i = 0; i < NWEAPON; i += 2) weapon_found(i); }
             if (strstr(testMode, "dev")) G.devOpen = 1;
+            if (getenv("KS_PXY")) { float dx = 0, dy = 0; sscanf(getenv("KS_PXY"), "%f,%f", &dx, &dy); P.pos.x += dx; P.pos.y += dy; update_camera(0, true); }
             if (strstr(testMode, "hero")) { for (int i = 0; i < MAX_PROP; i++) if (props[i].on && props[i].kind == PR_HERO && props[i].sub == 4) { P.pos = props[i].pos; P.pos.y += 12; } update_camera(0, true); }
         }
         else if (!strncmp(testMode, "play", 4)) {
@@ -504,7 +520,7 @@ int main(void) {
                 Enemy *t = nearest_enemy(P.pos, 400, -1);
                 if (t) mouseW = t->pos;
             }
-            if (testFrame == testFrames && testShot) TakeScreenshot(testShot);
+            if (testFrame == testFrames && testShot) { TakeScreenshot(testShot); if (getenv("KS_DBG")) fprintf(stderr, "P %.1f %.1f inv %.2f hf %.2f dodge %.2f dead %d vel %.1f\n", P.pos.x, P.pos.y, P.invT, P.hurtFlash, P.dodgeT, P.dead, Vector2Length(P.vel)); }
             if (testFrame > testFrames) break;
         }
         float dt = GetFrameTime();

@@ -10,7 +10,7 @@
 #include "assets_gen.h"
 #include "weapons_gen.h"
 
-#define GAME_VERSION "1.0.1"
+#define GAME_VERSION "1.0.2"
 #define TILE 16
 #define MAP_W 176
 #define MAP_H 176

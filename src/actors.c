@@ -64,7 +64,7 @@ const EnemyDef EDEF[] = {
     {"Goblin Runt", ES_GOBLIN, 9, 52, AI_MELEE, A_SWING, 1.0f, 0, 1, 1, 6, EF_MINION, S_die_mon, CR(255, 120, 80), 0, 0},
     {"Thornling", ES_PLANT, 18, 0, AI_TURRET, A_SINGLE, 0.5f, 90, 1, 0, 6, EF_STATIC | EF_NOKNOCK | EF_MINION, S_die_mon2, CR(255, 110, 170), 0, 0},
     {"Skeleton", ES_SKELETON, 12, 50, AI_MELEE, A_SWING, 1.0f, 0, 1, 1, 6, EF_MINION, S_die_hum, CR(240, 230, 210), 0, 0},
-    {"Training Dummy", ES_GOLEM_STONE, 99999, 0, AI_DUMMY, A_NONE, 0, 0, 0, 0, 7, EF_DUMMY | EF_STATIC | EF_NOKNOCK, S_hit, CR(255, 255, 255), 0, 0},
+    {"Training Dummy", ES_DUMMY, 99999, 0, AI_DUMMY, A_NONE, 0, 0, 0, 0, 6, EF_DUMMY | EF_STATIC | EF_NOKNOCK, S_hit, CR(255, 255, 255), 0, 0},
 };
 const int NEDEF = (int)(sizeof EDEF / sizeof EDEF[0]);
 #define E_BOSS0 40
@@ -431,7 +431,11 @@ static void ai_update(Enemy *e, float dt) {
     if (e->swingT > 0) e->swingT -= dt;
     enemy_burst_update(e, dt);
     switch (d->ai) {
-    case AI_DUMMY: break;
+    case AI_DUMMY:
+        if (e->aux[4] > 0) e->aux[4] -= dt;
+        e->aux[3] += dt;
+        if (e->aux[3] >= 1.0f) { e->aux[1] = e->aux[1] * 0.4f + e->aux[2] * 0.6f; e->aux[2] = 0; e->aux[3] = 0; }
+        break;
     case AI_BOSS: boss_update(e, dt); break;
     case AI_MELEE:
     case AI_SHIELD: {
@@ -1236,6 +1240,16 @@ void enemy_draw(Enemy *e) {
     Color wt = e->freezeT > 0 ? rgba(150, 210, 255, 255) : WHITE;
     wt.a = tint.a;
     draw_enemy_weapon(e, true, wt);
+    if (d->flags & EF_DUMMY) {
+        float wob = e->aux[4] > 0 ? sinf(e->aux[4] * 40) * 0.22f * (e->aux[4] / 0.45f) : 0;
+        spr_rot_piv(base, x, y, 7, 15, wob, false, WHITE);
+        if (e->aux[1] > 0.5f) {
+            char b[24];
+            snprintf(b, sizeof b, "DPS %d", (int)roundf(e->aux[1]));
+            text_csh(b, x - icam.x, y - 30 - icam.y, 10, rgba(255, 230, 140, 230));
+        }
+        return;
+    }
     if (sc != 1.f) spr_scaled(base + frame, x, y - hop, flip, sc, tint);
     else spr(base + frame, x + jx, y - hop, flip, tint);
     if (e->flash > 0) spr_solid(base + frame, x + jx, y - hop, flip, rgba(255, 255, 255, 150));

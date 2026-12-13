@@ -8,12 +8,16 @@ Room rooms[MAX_ROOMS];
 int curBiome;
 static int grid[GRID][GRID];
 
-static const int GF[8] = {G_FLOOR0, G_FLOOR1, G_FLOOR2, G_FLOOR3, G_FLOOR4, G_FLOOR5, G_FLOOR6, G_FLOOR7};
-static const int GFACE[8] = {G_FACE0, G_FACE1, G_FACE2, G_FACE3, G_FACE4, G_FACE5, G_FACE6, G_FACE7};
-static const int GCAP[8] = {G_CAP0, G_CAP1, G_CAP2, G_CAP3, G_CAP4, G_CAP5, G_CAP6, G_CAP7};
-static const int GDOOR[8] = {G_DOOR0, G_DOOR1, G_DOOR2, G_DOOR3, G_DOOR4, G_DOOR5, G_DOOR6, G_DOOR7};
-static const int GOBST[8] = {G_OBST0, G_OBST1, G_OBST2, G_OBST3, G_OBST4, G_OBST5, G_OBST6, G_OBST7};
-static const int GDECOR[8] = {G_DECOR0, G_DECOR1, G_DECOR2, G_DECOR3, G_DECOR4, G_DECOR5, G_DECOR6, G_DECOR7};
+static const int GF[9] = {G_FLOOR0, G_FLOOR1, G_FLOOR2, G_FLOOR3, G_FLOOR4, G_FLOOR5, G_FLOOR6, G_FLOOR7, G_FLOOR8};
+static const int GFACE[9] = {G_FACE0, G_FACE1, G_FACE2, G_FACE3, G_FACE4, G_FACE5, G_FACE6, G_FACE7, G_FACE8};
+static const int GCAP[9] = {G_CAP0, G_CAP1, G_CAP2, G_CAP3, G_CAP4, G_CAP5, G_CAP6, G_CAP7, G_CAP8};
+static const int GDOOR[9] = {G_DOOR0, G_DOOR1, G_DOOR2, G_DOOR3, G_DOOR4, G_DOOR5, G_DOOR6, G_DOOR7, G_DOOR8};
+static const int GOBST[9] = {G_OBST0, G_OBST1, G_OBST2, G_OBST3, G_OBST4, G_OBST5, G_OBST6, G_OBST7, G_OBST8};
+static const int GDECOR[9] = {G_DECOR0, G_DECOR1, G_DECOR2, G_DECOR3, G_DECOR4, G_DECOR5, G_DECOR6, G_DECOR7, G_DECOR8};
+static Vector2 hallDais, hallRug;
+typedef struct { int g; float x, y; } WallDecor;
+static WallDecor hallWall[24];
+static int nHallWall, hallX0 = -1, hallX1, hallY0;
 
 static inline bool inb(int x, int y) { return x >= 0 && y >= 0 && x < MAP_W && y < MAP_H; }
 
@@ -316,7 +320,7 @@ static void size_room(int i) {
     case R_COMBAT: w = 15 + 2 * irange(0, 3); h = 13 + 2 * irange(0, 2); break;
     case R_BOSS: w = 27; h = 23; break;
     case R_SHOP: w = 13; h = 11; break;
-    case R_LOBBY: w = 25; h = 17; break;
+    case R_LOBBY: w = 27; h = 17; break;
     default: break;
     }
     int cx = r->gx * CELL + CELL / 2 + 3, cy = r->gy * CELL + CELL / 2 + 3;
@@ -522,38 +526,122 @@ void world_gen(int area, int level) {
     part_add(PA_RING, P.pos, (Vector2){0, 0}, 0.6f, 40, rgba(200, 150, 255, 255));
 }
 
+static void solid_furniture(int tx, int ty) {
+    if (!inb(tx, ty) || tile[ty][tx] != T_FLOOR) return;
+    tile[ty][tx] = T_BLOCK;
+    tvar[ty][tx] = (unsigned char)((tvar[ty][tx] & 7) | 0x40);
+    tdeco[ty][tx] = 0;
+}
+
+static void wall_decor(int g, float x, float y) {
+    if (nHallWall < 24) hallWall[nHallWall++] = (WallDecor){g, x, y};
+}
+
+static void floor_decor(int g, int tx, int ty, float oy) {
+    prop_add(PR_DECOR, g, (Vector2){tx * TILE + 8.f, ty * TILE + oy}, 0, 0);
+    solid_furniture(tx, ty);
+}
+
 void world_gen_lobby(void) {
     reset_map();
     clear_entities();
-    curBiome = 6;
+    curBiome = HALL_BIOME;
     add_room(2, 2, R_LOBBY);
     size_room(0);
     rooms[0].state = 2;
     carve_room(0);
     finish_map();
     Room *r = &rooms[0];
-    for (int y = r->y; y < r->y + r->h; y++)
-        for (int x = r->x; x < r->x + r->w; x++) tdeco[y][x] = 0;
-    for (int x = r->x + 2; x < r->x + r->w - 2; x++) tvar[r->y + r->h / 2][x] = (unsigned char)(tvar[r->y + r->h / 2][x] & 7);
-    // heroes on display along the top
-    for (int i = 0; i < NHERO; i++) {
-        float x = (r->x + 1.5f + i * ((r->w - 3) / (float)(NHERO - 1))) * TILE + 8;
-        prop_add(PR_HERO, i, (Vector2){x, (r->y + 2) * TILE + 14.f}, 0, HDEF[i].price);
+    int x0 = r->x, y0 = r->y, w = r->w, h = r->h;
+    for (int y = y0 - 3; y <= y0 + h; y++)
+        for (int x = x0 - 1; x <= x0 + w; x++) {
+            if (y < y0) tile[y][x] = T_WALL;
+            if (tile[y][x] == T_WALL) tvar[y][x] = (unsigned char)(rand() % 4);
+            tdeco[y][x] = 0;
+        }
+    hallX0 = x0; hallX1 = x0 + w - 1; hallY0 = y0;
+    nHallWall = 0;
+    float L = x0 * TILE, wy = y0 * TILE;
+    // back wall
+    wall_decor(G_WINDOW, L + 56, wy - 17);
+    wall_decor(G_WINDOW, L + 376, wy - 17);
+    wall_decor(G_PAINTING, L + 136, wy - 22);
+    wall_decor(G_PAINTING + 1, L + 296, wy - 22);
+    wall_decor(G_SCONCE, L + 168, wy - 21);
+    wall_decor(G_SCONCE, L + 264, wy - 21);
+    wall_decor(G_BANNER, L + 184, wy - 28);
+    wall_decor(G_BANNER + 1, L + 248, wy - 28);
+    // furniture standing against it
+    int mid = x0 + w / 2;
+    prop_add(PR_DECOR, G_FIREPLACE, (Vector2){mid * TILE + 8.f, wy + 13}, 0, 0);
+    for (int k = -1; k <= 1; k++) solid_furniture(mid + k, y0);
+    floor_decor(G_PLANT, x0 + 1, y0, 13);
+    floor_decor(G_BOOKSHELF, x0 + 6, y0, 12);
+    floor_decor(G_BOOKSHELF + 1, x0 + 20, y0, 12);
+    floor_decor(G_CLOCK, x0 + 25, y0, 12);
+    // big rug with the heroes in a horseshoe around it
+    hallRug = (Vector2){mid * TILE + 8.f, wy + 120};
+    {
+        const int N = 240;
+        float a0 = 160 * DEG2RAD, a1 = 380 * DEG2RAD, len[241], rx = 126, ry = 72;
+        len[0] = 0;
+        for (int i = 1; i <= N; i++) {
+            float pa = a0 + (a1 - a0) * (i - 1) / N, ca = a0 + (a1 - a0) * i / N;
+            len[i] = len[i - 1] + hypotf(cosf(ca) * rx - cosf(pa) * rx, sinf(ca) * ry - sinf(pa) * ry);
+        }
+        int seg = 0;
+        for (int k = 0; k < NHERO; k++) {
+            float want = len[N] * k / (NHERO - 1);
+            while (seg < N - 1 && len[seg + 1] < want) seg++;
+            float f = (want - len[seg]) / fmaxf(len[seg + 1] - len[seg], 1e-4f);
+            float ang = a0 + (a1 - a0) * (seg + f) / N;
+            Vector2 hp = {roundf(hallRug.x + cosf(ang) * rx), roundf(hallRug.y + sinf(ang) * ry)};
+            prop_add(PR_HERO, k, hp, 0, HDEF[k].price);
+        }
     }
-    Vector2 c = room_center(0);
-    prop_add(PR_PORTAL, 0, (Vector2){c.x, (r->y + r->h - 3) * TILE + 8.f}, 0, 0);
-    prop_add(PR_CODEX, 0, (Vector2){(r->x + 2) * TILE + 8.f, (r->y + r->h - 3) * TILE + 8.f}, 0, 0);
-    int dummy = enemy_spawn(NEDEF - 1, (Vector2){(r->x + r->w - 3) * TILE + 8.f, (r->y + r->h - 3) * TILE + 8.f}, 0, false);
+    // portal dais at the bottom, flanked by candles
+    hallDais = (Vector2){mid * TILE + 8.f, wy + 222};
+    prop_add(PR_PORTAL, 0, hallDais, 0, 0);
+    prop_add(PR_DECOR, G_CANDLE, (Vector2){hallDais.x - 42, hallDais.y - 2}, 0, 0);
+    prop_add(PR_DECOR, G_CANDLE, (Vector2){hallDais.x + 42, hallDais.y - 2}, 0, 0);
+    // reading corner
+    prop_add(PR_CODEX, 0, (Vector2){(x0 + 4) * TILE + 8.f, wy + 214}, 0, 0);
+    prop_add(PR_DECOR, G_CANDLE, (Vector2){(x0 + 2) * TILE + 8.f, wy + 200}, 0, 0);
+    floor_decor(G_PLANT, x0, y0 + h - 1, 12);
+    floor_decor(G_PLANT + 1, x0 + 8, y0 + h - 1, 12);
+    floor_decor(G_PLANT + 1, x0 + w - 9, y0 + h - 1, 12);
+    // training corner
+    int dummy = enemy_spawn(NEDEF - 1, (Vector2){(x0 + w - 5) * TILE + 8.f, wy + 212}, 0, false);
     if (dummy >= 0) en[dummy].spawnT = 0;
-    put_obst(r->x + 6, r->y + 7, T_CRATE, 0);
-    put_obst(r->x + r->w - 7, r->y + 7, T_CRATE, 0);
-    put_obst(r->x + 4, r->y + r->h - 5, T_BARREL, 3);
+    prop_add(PR_DECOR, G_TARGET, (Vector2){(x0 + w - 2) * TILE + 8.f, wy + 190}, 0, 0);
+    put_obst(x0 + w - 1, y0 + h - 5, T_BLOCK, 1);
+    put_obst(x0 + w - 2, y0 + h - 1, T_CRATE, 0);
+    put_obst(x0 + w - 1, y0 + h - 1, T_CRATE, 0);
+    put_obst(x0 + w - 1, y0 + h - 2, T_BARREL, 3);
     G.startRoom = 0;
     G.exitRoom = -1;
     G.bossRoom = -1;
     G.curRoom = 0;
-    P.pos = (Vector2){c.x, c.y + 8};
+    P.pos = (Vector2){mid * TILE + 8.f, wy + 180};
     cam = (Vector2){P.pos.x - VW / 2.f, P.pos.y - VH / 2.f};
+}
+
+static void hall_wall_draw(void) {
+    for (int x = hallX0; x <= hallX1; x++) spr(G_HALLWALL + ((x * 7) % 5 == 0), x * TILE, hallY0 * TILE - 48, false, WHITE);
+    for (int i = 0; i < nHallWall; i++) {
+        WallDecor *d = &hallWall[i];
+        if (d->g == G_SCONCE) {
+            float fl = 0.85f + 0.15f * sinf(gtime * 12 + d->x);
+            spr(G_SCONCE + (((int)(gtime * 7 + d->x)) & 1), d->x, d->y, false, WHITE);
+            glow_add(d->x, d->y - 8, 8 * fl, rgba(255, 190, 90, 150));
+            light_add(d->x, d->y + 6, 95 * fl, rgba(255, 200, 140, 255));
+        } else if (d->g == G_WINDOW) {
+            spr(G_WINDOW, d->x, d->y, false, WHITE);
+            glow_add(d->x, d->y - 13, 12, rgba(120, 150, 255, 40));
+            light_add(d->x, d->y + 26, 70, rgba(150, 175, 255, 255));
+        } else spr(d->g, d->x, d->y, false, WHITE);
+    }
+    light_add(hallRug.x, hallRug.y - 8, 175, rgba(255, 228, 190, 255));
 }
 
 void crate_hit(int tx, int ty, float dmg) {
@@ -694,6 +782,12 @@ void world_draw(void) {
             }
             if (y > 0 && (tile[y - 1][x] == T_WALL || door[y - 1][x] == 2)) spr(G_SHADOWN, x * TILE, y * TILE, false, WHITE);
         }
+    if (G.state == ST_LOBBY && G.nrooms > 0 && rooms[0].type == R_LOBBY) {
+        Room *lr = &rooms[0];
+        (void)lr;
+        spr(G_HALLRUG, hallRug.x - 88, hallRug.y - 52, false, WHITE);
+        spr(G_DAIS, hallDais.x, hallDais.y + 2, false, WHITE);
+    }
     for (int i = 0; i < G.nrooms; i++) {
         if (!rooms[i].rug) continue;
         Vector2 c = room_center(i);
@@ -728,6 +822,7 @@ void world_draw(void) {
                 }
             } else if (t == T_FLOOR && door[y][x] == 2) {
                 spr(GDOOR[b] + (((int)(gtime * 4)) & 1), x * TILE, y * TILE, false, WHITE);
+            } else if (t == T_BLOCK && (tvar[y][x] & 0x40)) {
             } else if (t == T_BLOCK || t == T_CRATE || t == T_BARREL) {
                 int k = t == T_CRATE ? 0 : t == T_BARREL ? 3 : ((tvar[y][x] >> 3) & 3);
                 if (t == T_BLOCK && k == 0) k = 1;
@@ -735,6 +830,7 @@ void world_draw(void) {
                 spr(GOBST[b] + k, x * TILE + 8, y * TILE + 15, false, WHITE);
             }
         }
+        if (G.state == ST_LOBBY && b == HALL_BIOME && y == hallY0 - 1 && hallX0 >= 0) hall_wall_draw();
     }
     draw_entities_range(lastY, 1e9f);
 }
