@@ -1,0 +1,582 @@
+#include "game.h"
+
+void upd_boot(void);
+void upd_start(void);
+int upd_state(void);
+const char *upd_remote(void);
+void upd_restart(void);
+static const char VERSION_MARK[] = "KNVERSION:" GAME_VERSION ":END";
+const char *upd_local_version(void) { return VERSION_MARK + 10; }
+enum { U_IDLE, U_CHECKING, U_UPTODATE, U_DOWNLOADING, U_READY, U_FAILED, U_OFFLINE };
+
+Game G;
+Vector2 mouseW, mouseV;
+float gtime;
+static bool quitReq;
+static float updReadyT;
+static const char *testMode;
+static int testFrames, testFrame;
+static const char *testShot;
+bool testFire, testRelease;
+
+static const char *BIOME_NAMES[NBIOME] = {"Verdant Ruins", "Frostbite Caverns", "Sunken Crypt", "Sandscour Tomb", "Toxic Mire", "Ember Depths", "Iron Citadel", "Neon Laboratory"};
+static const float AMBIENT[NBIOME] = {1.0f, 0.95f, 0.5f, 1.0f, 0.72f, 0.55f, 0.8f, 0.62f};
+static const Color AMBCOL[NBIOME] = {{255, 255, 255, 255}, {225, 238, 255, 255}, {150, 140, 205, 255}, {255, 240, 220, 255},
+                                     {200, 230, 180, 255}, {255, 170, 140, 255}, {230, 220, 255, 255}, {170, 210, 255, 255}};
+
+const char *upd_status_text(Color *c) {
+    static char b[96];
+    switch (upd_state()) {
+    case U_CHECKING: *c = rgba(170, 160, 190, 255); return "Checking for updates...";
+    case U_UPTODATE: *c = rgba(120, 220, 120, 255); return "Up to date";
+    case U_DOWNLOADING: *c = rgba(255, 210, 90, 255); snprintf(b, sizeof b, "Downloading v%s...", upd_remote()); return b;
+    case U_READY: *c = rgba(120, 220, 120, 255); snprintf(b, sizeof b, "v%s downloaded - restarting...", upd_remote()); return b;
+    case U_FAILED: *c = rgba(255, 120, 120, 255); return "Update failed (will retry next launch)";
+    case U_OFFLINE: *c = rgba(170, 160, 190, 255); return "Offline";
+    default: *c = rgba(170, 160, 190, 255); return "";
+    }
+}
+
+static void pick_music(void) {
+    if (G.level == 4) music_play(MU_FOREST + curBiome, 1.5f);
+    else if (G.level % 2 == 0) music_play(MU_FOREST + curBiome, 1.5f);
+    else music_play(MU_ALT1 + G.area, 1.5f);
+}
+
+static void level_banner(void) {
+    char a[64], b[64];
+    snprintf(a, sizeof a, "%d-%d", G.area + 1, G.level + 1);
+    snprintf(b, sizeof b, "%s%s", BIOME_NAMES[curBiome], G.level == 4 ? "  -  Guardian's Lair" : "");
+    ui_banner(a, b);
+}
+
+void game_start_run(void) {
+    int keepGems = SD.gems;
+    (void)keepGems;
+    memset(G.buffs, 0, sizeof G.buffs);
+    G.area = 0;
+    G.level = 0;
+    G.kills = G.bossKills = G.chestsOpened = 0;
+    G.runTime = 0;
+    G.bossIdx = -1;
+    G.statueBonus = 0;
+    G.won = false;
+    G.biome[0] = rand() % 2;
+    G.biome[1] = 2 + rand() % 3;
+    G.biome[2] = 5 + rand() % 3;
+    player_reset(SD.hero, false);
+    world_gen(0, 0);
+    G.state = ST_PLAY;
+    G.paused = false;
+    level_banner();
+    pick_music();
+    buff_pick_roll();
+}
+
+void game_next_level(void) {
+    G.level++;
+    bool newArea = false;
+    if (G.level > 4) {
+        G.level = 0;
+        G.area++;
+        newArea = true;
+        if (G.area > 2) { G.area = 2; G.level = 4; game_over(true); return; }
+    }
+    player_reset(P.hero, true);
+    G.bossIdx = -1;
+    world_gen(G.area, G.level);
+    level_banner();
+    pick_music();
+    if (newArea) buff_pick_roll();
+    int depth = G.area * 5 + G.level;
+    if (depth > SD.bestDepth) SD.bestDepth = depth;
+}
+
+void game_to_lobby(void) {
+    world_gen_lobby();
+    player_reset(SD.hero, false);
+    Vector2 c = room_center(0);
+    P.pos = (Vector2){c.x, c.y + 10};
+    cam = (Vector2){P.pos.x - VW / 2.f, P.pos.y - VH / 2.f};
+    G.state = ST_LOBBY;
+    G.paused = false;
+    G.buffPick = false;
+    memset(G.buffs, 0, sizeof G.buffs);
+    G.bossIdx = -1;
+    music_play(MU_LOBBY, 1.2f);
+}
+
+void game_over(bool won) {
+    int gems = P.goldTotal / 2 + G.kills / 3 + G.bossKills * 40 + G.area * 25 + (won ? 250 : 0);
+    if (buff_has(B_GEMS)) gems = gems * 5 / 4;
+    G.gemsEarned = gems;
+    SD.gems += gems;
+    SD.runs++;
+    if (won) SD.wins++;
+    SD.kills += G.kills;
+    save_write();
+    G.state = ST_DEAD;
+    G.won = won;
+    G.deathT = 0;
+    G.paused = false;
+    G.buffPick = false;
+    if (won) music_play(MU_ENDING, 1.0f);
+    else music_play(-1, 2.0f);
+}
+
+void draw_prop(Prop *pr) {
+    float x = pr->pos.x, y = pr->pos.y;
+    switch (pr->kind) {
+    case PR_STATUE:
+        spr(G_SHADOW + 2, x, y + 1, false, rgba(255, 255, 255, 90));
+        spr(G_STATUE + pr->sub, x, y, false, pr->used ? rgba(170, 170, 170, 255) : WHITE);
+        if (!pr->used) {
+            glow_add(x, y - 10, 18, rgba(255, 230, 150, 60));
+            light_add(x, y - 8, 70, rgba(255, 230, 170, 255));
+            if (fmodf(gtime, 0.3f) < 0.017f) part_add(PA_EMBER, (Vector2){x + frange(-6, 6), y - frange(4, 14)}, (Vector2){0, -10}, 0.8f, 1, rgba(255, 230, 140, 255));
+        }
+        break;
+    case PR_MERCHANT: {
+        spr(G_SHADOW + 1, x, y + 1, false, rgba(255, 255, 255, 90));
+        bool flip = P.pos.x < x;
+        spr(G_MERCHANT, x, y - (((int)(gtime * 2)) % 2), flip, WHITE);
+        spr(G_SHOPTABLE, x, y + 22, false, WHITE);
+        light_add(x, y, 80, rgba(255, 230, 190, 255));
+    } break;
+    case PR_PORTAL: {
+        float sx = x - icam.x, sy = y - icam.y;
+        Color c1 = pr->sub == 0 ? rgba(110, 200, 255, 255) : rgba(170, 110, 255, 255);
+        for (int k = 4; k >= 0; k--) {
+            float r = 6 + k * 3 + sinf(gtime * 3 + k) * 1.2f;
+            DrawEllipse((int)sx, (int)sy, r, r * 0.55f, cfade(c1, 0.12f + 0.12f * (4 - k)));
+        }
+        for (int k = 0; k < 3; k++) {
+            float a = gtime * 3 + k * 2.094f;
+            DrawEllipseLines((int)sx, (int)sy, 14 + sinf(a) * 2, 8 + cosf(a) * 1, cfade(WHITE, 0.6f));
+        }
+        DrawEllipse((int)sx, (int)sy, 6, 3, rgba(255, 255, 255, 220));
+        glow_add(x, y - 2, 30, cfade(c1, 0.5f));
+        light_add(x, y, 120, c1);
+        if (fmodf(gtime, 0.05f) < 0.017f) {
+            float a = frange(0, 6.28f);
+            part_add(PA_DOT, (Vector2){x + cosf(a) * 16, y + sinf(a) * 9}, (Vector2){-cosf(a) * 20, -sinf(a) * 12 - 10}, 0.7f, 1, c1);
+        }
+    } break;
+    case PR_HERO: {
+        if (pr->sub == P.hero) {
+            spr(G_SHADOW, x, y + 1, false, rgba(255, 255, 255, 50));
+            break;
+        }
+        int base = G_HERO_VANGUARD + pr->sub * G_HERO_VANGUARD_N;
+        bool unlocked = SD.unlocked & (1u << pr->sub);
+        spr(G_SHADOW, x, y + 1, false, rgba(255, 255, 255, 90));
+        int f = ((int)(gtime * 2 + pr->sub)) % 2;
+        bool flip = P.pos.x < x;
+        if (unlocked) spr(base + f, x, y, flip, WHITE);
+        else {
+            spr_solid(base, x, y, flip, rgba(30, 22, 44, 255));
+            char b[16];
+            snprintf(b, sizeof b, "%d", HDEF[pr->sub].price);
+            int w = tiny_w(b, 1);
+            spr(G_GEM, x - w / 2.f - 5, y + 7, false, WHITE);
+            tiny_num(b, (int)(x - icam.x - w / 2 + 2), (int)(y - icam.y + 5), rgba(140, 210, 255, 255), 1);
+        }
+        if (vdist(P.pos, pr->pos) < 24) DrawRectangleLines((int)(x - icam.x) - 9, (int)(y - icam.y) - 17, 18, 19, rgba(255, 214, 90, 200));
+    } break;
+    case PR_CODEX: {
+        float sx = x - icam.x, sy = y - icam.y;
+        DrawRectangle((int)sx - 6, (int)sy - 8, 12, 9, rgba(30, 20, 30, 255));
+        DrawRectangle((int)sx - 5, (int)sy - 7, 10, 8, rgba(120, 90, 70, 255));
+        int bk = weapon_by_name("Spellbook");
+        spr_rot(WDEF[bk].spr, x - 1, y - 12 + sinf(gtime * 2), 0, false, WHITE);
+        glow_add(x, y - 12, 14, rgba(190, 120, 255, 90));
+        light_add(x, y - 8, 70, rgba(200, 150, 255, 255));
+    } break;
+    }
+}
+
+static void draw_fw(FloorWpn *f) {
+    const WeaponDef *w = &WDEF[f->wid];
+    float bob = f->z + (f->price == 0 ? sinf(f->t * 3) * 1.5f + 2 : 1);
+    spr(G_SHADOW, f->pos.x, f->pos.y + 2, false, rgba(255, 255, 255, 80));
+    Color rc = rarity_col(w->rar);
+    const SprRect *s = &SPR[w->spr];
+    float cx = f->pos.x - (s->w / 2.f - s->px), cy = f->pos.y - bob - (s->h / 2.f - s->py);
+    if (w->rar >= 1) {
+        Color oc = cfade(rc, 0.55f + 0.25f * sinf(gtime * 4));
+        spr_solid(w->spr, cx + 1, cy, false, oc);
+        spr_solid(w->spr, cx - 1, cy, false, oc);
+        spr_solid(w->spr, cx, cy + 1, false, oc);
+        spr_solid(w->spr, cx, cy - 1, false, oc);
+    }
+    spr(w->spr, cx, cy, false, WHITE);
+    if (w->rar >= 3) glow_add(f->pos.x, f->pos.y - bob, 12, cfade(rc, 0.35f));
+    if (f->price > 0) {
+        char b[16];
+        snprintf(b, sizeof b, "%d", f->price);
+        int tw = text_w(b, 10);
+        spr(G_COIN, f->pos.x - tw / 2.f - 5, f->pos.y + 12, false, WHITE);
+        text(b, f->pos.x - tw / 2.f + 1 - icam.x, f->pos.y + 8 - icam.y, 10, P.gold >= f->price ? rgba(255, 230, 120, 255) : rgba(255, 110, 110, 255));
+    }
+}
+
+void draw_entities_range(float y0, float y1) {
+    for (int i = 0; i < MAX_PROP; i++)
+        if (props[i].on && props[i].pos.y >= y0 && props[i].pos.y < y1) draw_prop(&props[i]);
+    for (int i = 0; i < MAX_CHEST; i++)
+        if (chests[i].on && chests[i].pos.y >= y0 && chests[i].pos.y < y1) chests_draw_one(&chests[i]);
+    for (int i = 0; i < MAX_FW; i++)
+        if (fw[i].on && fw[i].pos.y >= y0 && fw[i].pos.y < y1) draw_fw(&fw[i]);
+    for (int i = 0; i < MAX_EN; i++) {
+        if (!en[i].on) continue;
+        float fy = en[i].pos.y + EDEF[en[i].type].r * 0.4f + 2;
+        if (fy >= y0 && fy < y1) enemy_draw(&en[i]);
+    }
+    if (P.pos.y >= y0 && P.pos.y < y1) {
+        player_draw();
+        light_add(P.pos.x, P.pos.y - 6, 120, rgba(255, 240, 220, 255));
+    }
+}
+
+static void update_camera(float dt, bool snap) {
+    Vector2 look = {(mouseV.x - VW / 2.f) * 0.2f, (mouseV.y - VH / 2.f) * 0.2f};
+    Vector2 tgt = {P.pos.x - VW / 2.f + look.x, P.pos.y - 8 - VH / 2.f + look.y};
+    if (snap) { cam = tgt; return; }
+    float k = clampf(dt * 7, 0, 1);
+    cam.x += (tgt.x - cam.x) * k;
+    cam.y += (tgt.y - cam.y) * k;
+}
+
+static void game_update(float dt) {
+    if (G.hitStop > 0) { G.hitStop -= dt; dt *= 0.15f; }
+    beams_new_frame();
+    player_update(dt);
+    player_weapon_update(dt);
+    if (G.state == ST_PLAY) world_update(dt);
+    enemies_update(dt);
+    allies_update(dt);
+    zones_update(dt);
+    bullets_update(dt);
+    pickups_update(dt);
+    fws_update(dt);
+    chests_update(dt);
+    for (int i = 0; i < MAX_PROP; i++)
+        if (props[i].on) props[i].t += dt;
+    if (G.state == ST_PLAY) {
+        G.runTime += dt;
+        if (P.dead && P.deadT > 1.6f) game_over(false);
+    } else if (G.state == ST_LOBBY && P.dead) {
+        P.dead = false;
+        P.hp = P.hpMax;
+    }
+}
+
+
+Vector2 testMove;
+static short bfsPrev[MAP_H][MAP_W];
+static int pathX[4096], pathY[4096], pathN, pathI;
+static float pathT;
+
+static bool walkable(int x, int y) { return x >= 0 && y >= 0 && x < MAP_W && y < MAP_H && !tsolid(x, y); }
+
+static void plan_path(Vector2 to) {
+    int sx = (int)(P.pos.x / TILE), sy = (int)(P.pos.y / TILE), tx = (int)(to.x / TILE), ty = (int)(to.y / TILE);
+    static int qx[MAP_W * MAP_H], qy[MAP_W * MAP_H];
+    for (int y = 0; y < MAP_H; y++) for (int x = 0; x < MAP_W; x++) bfsPrev[y][x] = -1;
+    int h = 0, t = 0;
+    qx[t] = sx; qy[t] = sy; t++;
+    bfsPrev[sy][sx] = (short)(sy * MAP_W + sx) & 0x7fff;
+    bool found = false;
+    while (h < t) {
+        int x = qx[h], y = qy[h]; h++;
+        if (x == tx && y == ty) { found = true; break; }
+        int dx[4] = {1, -1, 0, 0}, dy[4] = {0, 0, 1, -1};
+        for (int k = 0; k < 4; k++) {
+            int nx = x + dx[k], ny = y + dy[k];
+            if (!walkable(nx, ny) || bfsPrev[ny][nx] != -1) continue;
+            bfsPrev[ny][nx] = (short)k;
+            qx[t] = nx; qy[t] = ny; t++;
+        }
+    }
+    pathN = 0; pathI = 0;
+    if (!found) return;
+    int x = tx, y = ty, n = 0;
+    while (!(x == sx && y == sy) && n < 4096) {
+        pathX[n] = x; pathY[n] = y; n++;
+        int k = bfsPrev[y][x];
+        int dx[4] = {1, -1, 0, 0}, dy[4] = {0, 0, 1, -1};
+        x -= dx[k]; y -= dy[k];
+    }
+    for (int i = 0; i < n; i++) { pathX[i] = pathX[n - 1 - i]; pathY[i] = pathY[n - 1 - i]; }
+    pathN = n;
+}
+
+static Vector2 sim_goal(void) {
+    int cr = G.curRoom;
+    if (cr >= 0 && rooms[cr].state == 1) {
+        Enemy *e = nearest_enemy(P.pos, 999, cr);
+        if (e) {
+            Vector2 away = Vector2Subtract(P.pos, e->pos);
+            float d = Vector2Length(away);
+            if (d < 1) away = (Vector2){1, 0}, d = 1;
+            Vector2 g = Vector2Add(e->pos, Vector2Scale(away, 50 / d));
+            if (solid_at(g.x, g.y)) g = e->pos;
+            return g;
+        }
+        return room_center(cr);
+    }
+    for (int i = 0; i < MAX_CHEST; i++) if (chests[i].on && !chests[i].open) return chests[i].pos;
+    for (int i = 0; i < G.nrooms; i++) if (rooms[i].type == R_COMBAT && rooms[i].state == 0) return room_center(i);
+    if (G.bossRoom >= 0 && rooms[G.bossRoom].state == 0) return room_center(G.bossRoom);
+    for (int i = 0; i < MAX_PROP; i++) if (props[i].on && props[i].kind == PR_PORTAL) return props[i].pos;
+    return P.pos;
+}
+
+static void run_sim(int frames) {
+    G.fade = 0; G.fadeDir = 0;
+    game_start_run();
+    G.devGod = 1;
+    testFire = true;
+    float dt = 1.f / 60;
+    int lastLevel = -1;
+    float levelClock = 0;
+    for (int f = 0; f < frames; f++) {
+        if (G.buffPick) buff_take(G.buffChoice[rand() % 3]);
+        int lv = G.area * 5 + G.level;
+        if (lv != lastLevel) { printf("level %d-%d biome %d rooms %d t=%.0fs kills=%d\n", G.area + 1, G.level + 1, curBiome, G.nrooms, f * dt, G.kills); fflush(stdout); lastLevel = lv; levelClock = 0; }
+        levelClock += dt;
+        pathT -= dt;
+        Vector2 goal = sim_goal();
+        if (levelClock > 240) {
+            printf("STUCK on %d-%d room %d state %d wave %d/%d pend %d player(%.0f,%.0f)\n", G.area + 1, G.level + 1, G.curRoom, G.curRoom >= 0 ? rooms[G.curRoom].state : -9,
+                   G.curRoom >= 0 ? rooms[G.curRoom].wave : -1, G.curRoom >= 0 ? rooms[G.curRoom].waves : -1, G.curRoom >= 0 ? rooms[G.curRoom].spawnPending : -1, P.pos.x, P.pos.y);
+            for (int i = 0; i < MAX_EN; i++) if (en[i].on) printf("   en %s room %d pos(%.0f,%.0f) solid=%d spawnT=%.2f hp=%.0f d=%.0f st=%d\n", EDEF[en[i].type].name, en[i].room, en[i].pos.x, en[i].pos.y, solid_at(en[i].pos.x, en[i].pos.y), en[i].spawnT, en[i].hp, vdist(en[i].pos, P.pos), en[i].state);
+            printf("   goal(%.0f,%.0f) path %d/%d weapon %s energy %d\n", goal.x, goal.y, pathI, pathN, WDEF[P.wpn[P.wcur]].name, P.energy);
+            G.fadeDir = 1; G.fadeAction = 2; levelClock = 0;
+        }
+        if (pathT <= 0) { plan_path(goal); pathT = 0.4f; }
+        Vector2 mv = {0, 0};
+        if (pathI < pathN) {
+            Vector2 wp = {pathX[pathI] * TILE + 8.f, pathY[pathI] * TILE + 8.f};
+            if (vdist(wp, P.pos) < 6) pathI++;
+            mv = Vector2Normalize(Vector2Subtract(wp, P.pos));
+        }
+        testMove = mv;
+        Enemy *t = nearest_enemy(P.pos, 400, -1);
+        mouseW = t ? t->pos : goal;
+        extern bool testRelease;
+        testRelease = (f % 50) == 0;
+        if (P.energy < 10 && P.wcount > 1 && WDEF[P.wpn[P.wcur]].cost > 0) { P.wcur = (P.wcur + 1) % P.wcount; }
+        for (int i = 0; i < MAX_CHEST; i++) if (chests[i].on && !chests[i].open && vdist(chests[i].pos, P.pos) < 18) chest_open(&chests[i]);
+        FloorWpn *fwp = fw_nearest(P.pos, 18);
+        if (fwp && fwp->price == 0 && rand() % 2) player_take_weapon(fwp);
+        if (f % 600 == 0) skill_use();
+        game_update(dt);
+        parts_update(dt);
+        dnums_update(dt);
+        if (G.fadeDir > 0) { G.fade = 0; G.fadeDir = 0; if (G.fadeAction == 2) game_next_level(); G.fadeAction = 0; }
+        if (G.state == ST_DEAD) { printf("RUN OVER won=%d at %d-%d after %.0fs kills %d\n", G.won, G.area + 1, G.level + 1, f * dt, G.kills); if (G.won) return; game_start_run(); G.devGod = 1; }
+    }
+    printf("sim end at %d-%d kills %d\n", G.area + 1, G.level + 1, G.kills);
+}
+
+static void handle_codes(void) {
+    int ch;
+    while ((ch = GetCharPressed()) > 0) {
+        if (ch < '0' || ch > '9') continue;
+        size_t n = strlen(G.devBuf);
+        if (n >= 7) { memmove(G.devBuf, G.devBuf + 1, n); n--; }
+        G.devBuf[n] = (char)ch;
+        G.devBuf[n + 1] = 0;
+        n = strlen(G.devBuf);
+        if (n >= 4 && !strcmp(G.devBuf + n - 4, "2323")) {
+            G.devOpen = 1;
+            G.devSel = 0;
+            G.devBuf[0] = 0;
+            sfx(S_levelup, 0.5f, 1.4f);
+        }
+    }
+}
+
+static void draw_world_scene(void) {
+    gfx_begin_world();
+    world_draw();
+    allies_draw();
+    bullets_draw();
+    parts_draw(true);
+    dnums_draw();
+    gfx_draw_glows();
+    float amb = G.state == ST_LOBBY ? 0.88f : AMBIENT[curBiome];
+    Color ac = G.state == ST_LOBBY ? rgba(255, 240, 225, 255) : AMBCOL[curBiome];
+    gfx_lighting(amb, ac);
+}
+
+int main(void) {
+    upd_boot();
+    srand((unsigned)time(NULL));
+    save_read();
+    SetConfigFlags(FLAG_WINDOW_RESIZABLE | FLAG_VSYNC_HINT);
+    InitWindow(1280, 720, "Knightshade");
+    SetWindowMinSize(480, 270);
+    SetExitKey(KEY_NULL);
+    SetTargetFPS(144);
+    gfx_init();
+    {
+        Image ic = LoadImageFromTexture(atlas);
+        const SprRect *s = &SPR[G_HERO_VANGUARD];
+        ImageCrop(&ic, (Rectangle){(float)s->x, (float)s->y, (float)s->w, (float)s->h});
+        ImageResizeNN(&ic, 64, 64);
+        ImageFormat(&ic, PIXELFORMAT_UNCOMPRESSED_R8G8B8A8);
+        SetWindowIcon(ic);
+        UnloadImage(ic);
+    }
+    audio_init();
+    upd_start();
+    settings_apply();
+    HideCursor();
+    G.state = ST_TITLE;
+    G.bossIdx = -1;
+    G.fade = 1;
+    G.fadeDir = -1;
+    music_play(MU_TITLE, 0.5f);
+    if (getenv("KS_SIM")) { run_sim(atoi(getenv("KS_SIM"))); CloseWindow(); return 0; }
+    testMode = getenv("KS_TEST");
+    testShot = getenv("KS_SHOT");
+    testFrames = getenv("KS_FRAMES") ? atoi(getenv("KS_FRAMES")) : 90;
+    if (testMode) {
+        G.fade = 0; G.fadeDir = 0;
+        if (!strncmp(testMode, "lobby", 5)) {
+            game_to_lobby(); update_camera(0, true);
+            if (strstr(testMode, "codex")) { G.codexOpen = 1; for (int i = 0; i < NWEAPON; i += 2) weapon_found(i); }
+            if (strstr(testMode, "dev")) G.devOpen = 1;
+            if (strstr(testMode, "hero")) { for (int i = 0; i < MAX_PROP; i++) if (props[i].on && props[i].kind == PR_HERO && props[i].sub == 4) { P.pos = props[i].pos; P.pos.y += 12; } update_camera(0, true); }
+        }
+        else if (!strncmp(testMode, "play", 4)) {
+            int bi = 0, lv = 0;
+            sscanf(testMode, "play:%d:%d", &bi, &lv);
+            game_start_run();
+            G.buffPick = false;
+            G.area = bi <= 1 ? 0 : bi <= 4 ? 1 : 2;
+            G.biome[G.area] = bi;
+            G.level = lv;
+            world_gen(G.area, G.level);
+            G.devGod = 1;
+            int target = -1;
+            for (int i = 0; i < G.nrooms; i++) if (rooms[i].type == (lv == 4 ? R_BOSS : R_COMBAT)) { target = i; break; }
+            if (target >= 0) P.pos = room_center(target);
+            if (strstr(testMode, "fire")) testFire = true;
+            if (strstr(testMode, "buff")) buff_pick_roll();
+            if (strstr(testMode, "pause")) G.paused = true;
+            if (strstr(testMode, "dead")) { G.kills = 57; P.goldTotal = 340; game_over(false); G.deathT = 3; }
+            if (strstr(testMode, "loot")) {
+                for (int k = 0; k < 6; k++) fw_drop(roll_weapon(2, 1), (Vector2){P.pos.x - 50 + k * 20, P.pos.y + 30}, k == 2 ? 40 : 0);
+                coins_burst(P.pos, 10);
+                chest_add(CH_WEAPON, (Vector2){P.pos.x - 40, P.pos.y - 30}, G.curRoom);
+                chest_add(CH_BOSS, (Vector2){P.pos.x + 40, P.pos.y - 30}, G.curRoom);
+            }
+            update_camera(0, true);
+        }
+    }
+    while (!WindowShouldClose() && !quitReq) {
+        if (testMode) {
+            testFrame++;
+            if (testFire) {
+                Enemy *t = nearest_enemy(P.pos, 400, -1);
+                if (t) mouseW = t->pos;
+            }
+            if (testFrame == testFrames && testShot) TakeScreenshot(testShot);
+            if (testFrame > testFrames) break;
+        }
+        float dt = GetFrameTime();
+        if (dt > 1.f / 30) dt = 1.f / 30;
+        gtime += dt;
+        gfx_resize();
+        Vector2 m = GetMousePosition();
+        mouseV = (Vector2){m.x / VSCALE, m.y / VSCALE};
+        if (!testFire) mouseW = (Vector2){floorf(cam.x) + mouseV.x, floorf(cam.y) + mouseV.y};
+        else { Enemy *t = nearest_enemy(P.pos, 400, -1); if (t) mouseW = t->pos; mouseV = (Vector2){mouseW.x - floorf(cam.x), mouseW.y - floorf(cam.y)}; }
+        if (IsKeyPressed(KEY_F11)) { SV.fullscreen = !SV.fullscreen; settings_apply(); save_write(); }
+        music_update(dt);
+        if (G.bannerT > 0) G.bannerT -= dt;
+        if (G.msgT > 0) G.msgT -= dt;
+        if (G.flashT > 0) G.flashT -= dt;
+        G.shake *= powf(0.002f, dt);
+        if (G.shake < 0.05f) G.shake = 0;
+        if (G.fadeAction == 99) break;
+        // fade transitions
+        if (G.fadeDir != 0) {
+            G.fade += G.fadeDir * dt * 3.2f;
+            if (G.fade >= 1 && G.fadeDir > 0) {
+                G.fade = 1;
+                switch (G.fadeAction) {
+                case 1: game_start_run(); update_camera(0, true); break;
+                case 2: game_next_level(); update_camera(0, true); break;
+                case 3: case 4: game_to_lobby(); update_camera(0, true); break;
+                }
+                G.fadeAction = 0;
+                G.fadeDir = -1;
+            } else if (G.fade <= 0 && G.fadeDir < 0) { G.fade = 0; G.fadeDir = 0; }
+        }
+        if (G.state == ST_TITLE) {
+            gfx_begin_world();
+            ui_title(dt);
+            if (upd_state() == U_READY) {
+                updReadyT += dt;
+                if (updReadyT > 1.5f) upd_restart();
+            }
+            if (G.fade > 0) DrawRectangle(0, 0, VW, VH, rgba(0, 0, 0, (int)(255 * G.fade)));
+            ui_cursor();
+            gfx_present();
+            continue;
+        }
+        bool overlay = G.paused || G.buffPick || G.codexOpen || G.devOpen;
+        if (G.state == ST_PLAY || G.state == ST_LOBBY) {
+            handle_codes();
+            if (IsKeyPressed(KEY_ESCAPE) && !G.codexOpen && !G.devOpen && !G.buffPick && !G.paused) {
+                G.paused = true;
+                G.openT = gtime;
+                sfx(S_pause_in, 0.5f, 1.f);
+                overlay = true;
+            }
+            if (!overlay) game_update(dt);
+            else if (G.buffPick || G.devOpen) { parts_update(dt * 0.3f); }
+            parts_update(overlay ? 0 : dt);
+            dnums_update(overlay ? 0 : dt);
+            update_camera(overlay ? 0 : dt, false);
+        } else if (G.state == ST_DEAD) {
+            G.deathT += dt;
+            parts_update(dt);
+            dnums_update(dt);
+            if (G.deathT > 1.0f && (IsMouseButtonPressed(MOUSE_BUTTON_LEFT) || IsKeyPressed(KEY_ENTER) || IsKeyPressed(KEY_SPACE)) && G.fadeDir == 0) {
+                G.fadeDir = 1;
+                G.fadeAction = 4;
+            }
+        }
+        draw_world_scene();
+        if (G.state == ST_PLAY || G.state == ST_LOBBY) {
+            ui_hud();
+            ui_prompts();
+            if (G.state == ST_LOBBY && !overlay) ui_lobby();
+            if (IsKeyDown(KEY_TAB) && G.state == ST_PLAY && !overlay) {
+                DrawRectangle(0, 0, VW, VH, rgba(8, 4, 14, 150));
+                float s = GRID * 22;
+                panel(VW / 2.f - s / 2 - 8, VH / 2.f - s / 2 - 8, s + 16, s + 16, rgba(24, 18, 34, 230), rgba(90, 76, 120, 255));
+                minimap_draw(VW / 2.f - s / 2, VH / 2.f - s / 2, true);
+            }
+            if (G.buffPick) ui_buffpick();
+            if (G.codexOpen) ui_codex();
+            if (G.devOpen) ui_dev();
+            if (G.paused) ui_pause();
+            if (upd_state() == U_READY && G.state == ST_LOBBY) text("Update downloaded - it installs on the title screen or next launch", 6, VH - 24, 10, rgba(120, 220, 120, 255));
+        } else if (G.state == ST_DEAD) {
+            ui_dead();
+        }
+        if (G.fade > 0) DrawRectangle(0, 0, VW, VH, rgba(0, 0, 0, (int)(255 * G.fade)));
+        ui_cursor();
+        gfx_present();
+    }
+    save_write();
+    CloseAudioDevice();
+    CloseWindow();
+    return 0;
+}
