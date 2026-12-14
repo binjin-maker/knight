@@ -48,7 +48,10 @@ Bullet *bullet_add(bool enemy, int type, Vector2 p, float ang, float spd, float 
     return NULL;
 }
 
+int enemyShotCount;
+
 void enemy_shoot(Enemy *e, float ang, float spd, int dmg, Color col, int type) {
+    enemyShotCount++;
     Bullet *b = bullet_add(true, type, enemy_shot_origin(e, ang), ang, spd, (float)dmg, col);
     if (!b) return;
     b->elem = EDEF[e->type].elem;

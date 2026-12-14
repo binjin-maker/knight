@@ -136,6 +136,7 @@ EL_GLOW = {1: "fire", 2: "ice", 3: "poison", 4: "shock"}
 
 def getramp(m):
     if isinstance(m, tuple):
+        if len(m) == 4 and isinstance(m[0], int): return (m, m, m, m)
         return m
     if m.startswith("g:"):
         return GLOW[m[2:]]
@@ -238,6 +239,11 @@ class Smith:
                 q = (x + dx, y + dy)
                 if q not in buf: ol[q] = OUT
         buf.update(ol)
+        xs = [p[0] for p in buf]; ys = [p[1] for p in buf]
+        for y in range(min(ys) + 1, max(ys)):
+            for x in range(min(xs) + 1, max(xs)):
+                if (x, y) not in buf and all((x + dx, y + dy) in buf for dx, dy in ((1, 0), (-1, 0), (0, 1), (0, -1))):
+                    buf[(x, y)] = OUT
         for x, y, c in s.after: buf[(x, y)] = c
         xs = [p[0] for p in buf]; ys = [p[1] for p in buf]
         x0, y0 = min(xs), min(ys)

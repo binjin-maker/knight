@@ -10,7 +10,7 @@
 #include "assets_gen.h"
 #include "weapons_gen.h"
 
-#define GAME_VERSION "1.0.4"
+#define GAME_VERSION "1.0.5"
 #define TILE 16
 #define MAP_W 176
 #define MAP_H 176
@@ -123,6 +123,9 @@ typedef struct {
     Vector2 tgt;
     float dmgTaken;
     float aim, recoil, swingT, lockAng;
+    Vector2 seen, mv;
+    float seenT;
+    bool sees;
 } Enemy;
 
 typedef struct {
@@ -327,6 +330,11 @@ void crate_hit(int tx, int ty, float dmg);
 Vector2 room_center(int r);
 Vector2 room_rand_pos(int r, float margin);
 bool line_clear(Vector2 a, Vector2 b);
+Vector2 enemy_hand_pub(Enemy *e);
+bool sight_clear(Vector2 a, Vector2 b);
+bool walk_clear(Vector2 a, Vector2 b, float r);
+void flow_update(float dt);
+bool flow_dir(Vector2 from, Vector2 *out);
 float ray_wall(Vector2 a, float ang, float maxd);
 void world_explode_tiles(Vector2 p, float r);
 void world_draw_entities_cb(void (*cb)(float y0, float y1));

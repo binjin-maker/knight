@@ -128,12 +128,84 @@ Vector2 room_rand_pos(int ri, float margin) {
 }
 
 bool line_clear(Vector2 a, Vector2 b) {
-    float d = vdist(a, b);
-    int n = (int)(d / 4) + 1;
-    for (int i = 1; i < n; i++) {
-        float t = (float)i / n;
-        if (solid_at(a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t)) return false;
+    float x0 = a.x / TILE, y0 = a.y / TILE, x1 = b.x / TILE, y1 = b.y / TILE;
+    int tx = (int)floorf(x0), ty = (int)floorf(y0), ex = (int)floorf(x1), ey = (int)floorf(y1);
+    float dx = x1 - x0, dy = y1 - y0;
+    int sx = dx > 0 ? 1 : -1, sy = dy > 0 ? 1 : -1;
+    float tdx = fabsf(dx) > 1e-6f ? fabsf(1.f / dx) : 1e30f, tdy = fabsf(dy) > 1e-6f ? fabsf(1.f / dy) : 1e30f;
+    float tmx = fabsf(dx) > 1e-6f ? (dx > 0 ? (tx + 1 - x0) : (x0 - tx)) * tdx : 1e30f;
+    float tmy = fabsf(dy) > 1e-6f ? (dy > 0 ? (ty + 1 - y0) : (y0 - ty)) * tdy : 1e30f;
+    for (int guard = 0; (tx != ex || ty != ey) && guard < 600; guard++) {
+        if (tmx < tmy) { tmx += tdx; tx += sx; } else { tmy += tdy; ty += sy; }
+        if (tx == ex && ty == ey) break;
+        if (tsolid(tx, ty)) return false;
     }
+    return true;
+}
+
+bool sight_clear(Vector2 a, Vector2 b) {
+    if (line_clear(a, b)) return true;
+    float d = vdist(a, b);
+    if (d < 1) return true;
+    Vector2 n = {-(b.y - a.y) / d * 3.f, (b.x - a.x) / d * 3.f};
+    return line_clear((Vector2){a.x + n.x, a.y + n.y}, (Vector2){b.x + n.x, b.y + n.y}) ||
+           line_clear((Vector2){a.x - n.x, a.y - n.y}, (Vector2){b.x - n.x, b.y - n.y});
+}
+
+bool walk_clear(Vector2 a, Vector2 b, float r) {
+    float d = vdist(a, b);
+    int n = (int)(d / 3) + 1;
+    for (int i = 1; i <= n; i++) {
+        float t = (float)i / n;
+        if (box_hits(a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t, r * 0.9f, false)) return false;
+    }
+    return true;
+}
+
+static short flowd[MAP_H][MAP_W];
+static int flowPX = -999, flowPY = -999, flowQ[MAP_W * MAP_H];
+static float flowAge = 99;
+
+void flow_update(float dt) {
+    flowAge += dt;
+    int px = (int)floorf(P.pos.x / TILE), py = (int)floorf(P.pos.y / TILE);
+    if (px == flowPX && py == flowPY && flowAge < 0.25f) return;
+    flowPX = px; flowPY = py; flowAge = 0;
+    memset(flowd, 0xff, sizeof flowd);
+    if (!inb(px, py)) return;
+    int qh = 0, qt = 0;
+    flowd[py][px] = 0;
+    flowQ[qt++] = py * MAP_W + px;
+    static const int D4[4][2] = {{1, 0}, {-1, 0}, {0, 1}, {0, -1}};
+    while (qh < qt) {
+        int id = flowQ[qh++], x = id % MAP_W, y = id / MAP_W;
+        short nd = (short)(flowd[y][x] + 1);
+        if (nd > 90) continue;
+        for (int k = 0; k < 4; k++) {
+            int nx = x + D4[k][0], ny = y + D4[k][1];
+            if (!inb(nx, ny) || flowd[ny][nx] >= 0 || tsolid(nx, ny)) continue;
+            flowd[ny][nx] = nd;
+            flowQ[qt++] = ny * MAP_W + nx;
+        }
+    }
+}
+
+bool flow_dir(Vector2 from, Vector2 *out) {
+    int tx = (int)floorf(from.x / TILE), ty = (int)floorf(from.y / TILE);
+    if (!inb(tx, ty)) return false;
+    int best = flowd[ty][tx] >= 0 ? flowd[ty][tx] : 32767, bx = tx, by = ty;
+    for (int dy = -1; dy <= 1; dy++)
+        for (int dx = -1; dx <= 1; dx++) {
+            int nx = tx + dx, ny = ty + dy;
+            if ((!dx && !dy) || !inb(nx, ny) || flowd[ny][nx] < 0) continue;
+            if (dx && dy && (tsolid(tx + dx, ty) || tsolid(tx, ty + dy))) continue;
+            if (flowd[ny][nx] < best) { best = flowd[ny][nx]; bx = nx; by = ny; }
+        }
+    if (bx == tx && by == ty) return false;
+    Vector2 c = {bx * TILE + 8.f, by * TILE + 8.f};
+    float d = vdist(from, c);
+    if (d < 0.5f) return false;
+    *out = (Vector2){(c.x - from.x) / d, (c.y - from.y) / d};
     return true;
 }
 

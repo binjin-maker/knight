@@ -440,7 +440,7 @@ static void draw_world_scene(void) {
 
 int main(void) {
     upd_boot();
-    srand((unsigned)time(NULL));
+    srand(getenv("KS_SEED") ? (unsigned)atoi(getenv("KS_SEED")) : (unsigned)time(NULL));
     save_read();
     SetConfigFlags(FLAG_WINDOW_RESIZABLE | FLAG_VSYNC_HINT);
     InitWindow(1280, 720, "Knightshade");
@@ -481,6 +481,80 @@ int main(void) {
             if (getenv("KS_PXY")) { float dx = 0, dy = 0; sscanf(getenv("KS_PXY"), "%f,%f", &dx, &dy); P.pos.x += dx; P.pos.y += dy; update_camera(0, true); }
             if (strstr(testMode, "hero")) { for (int i = 0; i < MAX_PROP; i++) if (props[i].on && props[i].kind == PR_HERO && props[i].sub == 4) { P.pos = props[i].pos; P.pos.y += 12; } update_camera(0, true); }
         }
+        else if (!strcmp(testMode, "aimtest")) {
+            extern int enemyShotCount;
+            int fails = 0;
+            int types[40];
+            for (int k = 0; k < 40; k++) types[k] = k;
+            for (int ti = 0; ti < 40; ti++) {
+                game_start_run(); G.buffPick = false; G.devGod = 1;
+                int ri = -1;
+                for (int i = 0; i < G.nrooms; i++) if (rooms[i].type == R_COMBAT && rooms[i].w >= 15 && rooms[i].h >= 13) { ri = i; break; }
+                if (ri < 0) { printf("aimtest: no room\n"); continue; }
+                Room *r = &rooms[ri];
+                for (int y = r->y; y < r->y + r->h; y++) for (int x = r->x; x < r->x + r->w; x++) if (tile[y][x] != T_WALL) { tile[y][x] = T_FLOOR; door[y][x] = 0; }
+                int cx = r->x + r->w / 2, cy = r->y + r->h / 2;
+                for (int y = cy - 3; y <= cy + 3; y++) tile[y][cx] = T_BLOCK;
+                for (int i = 0; i < MAX_EN; i++) en[i].on = false;
+                G.curRoom = ri; r->state = 1; G.state = ST_PLAY;
+                Vector2 epos = {(cx + 3) * TILE + 8.f, cy * TILE + 8.f};
+                int ei = enemy_spawn(types[ti], epos, ri, false);
+                Enemy *e = &en[ei]; e->spawnT = 0;
+                float dt = 1.f / 60;
+                P.pos = (Vector2){(cx - 3) * TILE + 8.f, (cy - 1) * TILE + 8.f};
+                for (int f = 0; f < 120; f++) { enemies_update(dt); bullets_update(dt); e->pos = epos; }
+                int shotsHid = enemyShotCount, movShots = 0;
+                for (int f = 0; f < 240; f++) {
+                    P.pos = (Vector2){(cx - 3) * TILE + 8.f, (cy + 2.f * sinf(f * 0.05f)) * TILE + 8.f};
+                    enemies_update(dt); bullets_update(dt); e->pos = epos;
+                }
+                movShots = enemyShotCount - shotsHid;
+                e->rootT = 99;
+                for (int f = 0; f < 90; f++) { enemies_update(dt); bullets_update(dt); e->pos = epos; e->rootT = 99; }
+                float aim0 = e->aim; int shots0 = enemyShotCount; float maxDrift = 0;
+                for (int f = 0; f < 240; f++) {
+                    P.pos = (Vector2){(cx - 3) * TILE + 8.f, (cy + 2.f * sinf(f * 0.05f)) * TILE + 8.f};
+                    enemies_update(dt); bullets_update(dt); e->pos = epos; e->rootT = 99;
+                    maxDrift = fmaxf(maxDrift, fabsf(remainderf(e->aim - aim0, 6.2832f)));
+                }
+                int hiddenShots = enemyShotCount - shots0 + movShots;
+                e->rootT = 0;
+                P.pos = (Vector2){(cx + 7) * TILE + 8.f, (cy - 2) * TILE + 8.f};
+                int shots1 = enemyShotCount; bool saw = false; float err = 9;
+                for (int f = 0; f < 240; f++) { enemies_update(dt); bullets_update(dt); e->pos = epos; if (e->sees) saw = true; }
+                err = fabsf(remainderf(e->aim - angle_to(enemy_hand_pub(e), P.pos), 6.2832f));
+                int openShots = enemyShotCount - shots1;
+                bool ok = maxDrift < 0.05f && hiddenShots == 0 && saw;
+                if (!ok) fails++;
+                printf("aimtest %-16s ai=%d hidden: drift=%.3f shots=%d | open: sees=%d shots=%d aimErr=%.2f %s\n", EDEF[e->type].name, EDEF[e->type].ai, maxDrift, hiddenShots, saw, openShots, err, ok ? "OK" : "FAIL");
+            }
+            printf("aimtest: %d failures\n", fails);
+            exit(0);
+        }
+        else if (!strcmp(testMode, "lostest")) {
+            int bad = 0, blocked = 0, total = 0, falseClear = 0;
+            for (int lv = 0; lv < 6; lv++) {
+                G.area = lv / 2; G.biome[G.area] = lv; G.level = lv % 4; world_gen(G.area, G.level);
+                for (int k = 0; k < 40000; k++) {
+                    Room *r = &rooms[rand() % G.nrooms];
+                    Vector2 a = {(r->x + frand() * r->w) * TILE, (r->y + frand() * r->h) * TILE}, b = {(r->x + frand() * r->w) * TILE, (r->y + frand() * r->h) * TILE};
+                    if (solid_at(a.x, a.y) || solid_at(b.x, b.y)) continue;
+                    total++;
+                    bool fast = line_clear(a, b), fine = true;
+                    float d = vdist(a, b); int n = (int)(d / 0.2f) + 1;
+                    int ta = (int)floorf(a.x / TILE) + (int)floorf(a.y / TILE) * 1000, tb = (int)floorf(b.x / TILE) + (int)floorf(b.y / TILE) * 1000;
+                    for (int i = 1; i < n && fine; i++) {
+                        float t = (float)i / n, x = a.x + (b.x - a.x) * t, y = a.y + (b.y - a.y) * t;
+                        int tt = (int)floorf(x / TILE) + (int)floorf(y / TILE) * 1000;
+                        if (tt != ta && tt != tb && solid_at(x, y)) fine = false;
+                    }
+                    if (!fine) blocked++;
+                    if (fast != fine) { bad++; if (fast && !fine) falseClear++; }
+                }
+            }
+            printf("lostest: %d segments, %d blocked, %d mismatches (%d false-clear)\n", total, blocked, bad, falseClear);
+            exit(0);
+        }
         else if (!strncmp(testMode, "play", 4)) {
             int bi = 0, lv = 0;
             sscanf(testMode, "play:%d:%d", &bi, &lv);
@@ -516,9 +590,36 @@ int main(void) {
     while (!WindowShouldClose() && !quitReq) {
         if (testMode) {
             testFrame++;
+            static bool hidDone = false;
+            bool anyReady = false;
+            for (int i = 0; i < MAX_EN; i++) if (en[i].on && en[i].room == G.curRoom && en[i].spawnT <= 0 && !(EDEF[en[i].type].flags & (EF_BOSS | EF_DUMMY))) anyReady = true;
+            if (getenv("KS_HIDE") && !hidDone && testFrame >= 60 && anyReady) {
+                hidDone = true;
+                fprintf(stderr, "staged at frame %d\n", testFrame);
+                Room *r = &rooms[G.curRoom];
+                for (int y = r->y + 1; y < r->y + r->h - 1; y++)
+                    for (int x = r->x + 3; x < r->x + r->w - 3; x++)
+                        if (tile[y][x] != T_FLOOR && tile[y][x] != T_WALL && tile[y][x + 1] == T_FLOOR && tile[y][x - 1] == T_FLOOR && tile[y][x - 2] == T_FLOOR && tile[y][x + 2] == T_FLOOR) {
+                            P.pos = (Vector2){x * TILE - 14.f, y * TILE + 8.f};
+                            for (int i = 0; i < MAX_EN; i++)
+                                if (en[i].on && en[i].room == G.curRoom && !(EDEF[en[i].type].flags & (EF_BOSS | EF_DUMMY))) { en[i].pos = (Vector2){x * TILE + 30.f, y * TILE + 8.f}; en[i].seenT = 3; en[i].sees = false; break; }
+                            y = 9999; break;
+                        }
+                update_camera(0, true);
+            }
             if (testFire) {
                 Enemy *t = nearest_enemy(P.pos, 400, -1);
                 if (t) mouseW = t->pos;
+            }
+            if (getenv("KS_WALK") && G.state == ST_PLAY) {
+                static float wt = 0; wt += 0.035f;
+                Vector2 np = {P.pos.x + cosf(wt) * 1.1f, P.pos.y + sinf(wt) * 1.1f};
+                if (box_free(np.x, np.y, 5, false)) P.pos = np;
+            }
+            if (getenv("KS_SHOTS")) {
+                char buf[256]; snprintf(buf, sizeof buf, ",%s,", getenv("KS_SHOTS"));
+                char key[16]; snprintf(key, sizeof key, ",%d,", testFrame);
+                if (strstr(buf, key)) TakeScreenshot(TextFormat("shot_%04d.png", testFrame));
             }
             if (testFrame == testFrames && testShot) { TakeScreenshot(testShot); if (getenv("KS_DBG")) fprintf(stderr, "P %.1f %.1f inv %.2f hf %.2f dodge %.2f dead %d vel %.1f\n", P.pos.x, P.pos.y, P.invT, P.hurtFlash, P.dodgeT, P.dead, Vector2Length(P.vel)); }
             if (testFrame > testFrames) break;
