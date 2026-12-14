@@ -10,7 +10,7 @@
 #include "assets_gen.h"
 #include "weapons_gen.h"
 
-#define GAME_VERSION "1.0.9"
+#define GAME_VERSION "1.0.10"
 #define TILE 16
 #define MAP_W 176
 #define MAP_H 176
@@ -127,6 +127,8 @@ typedef struct {
     Vector2 seen, mv;
     float seenT;
     bool sees;
+    int tally;
+    float tallyT;
 } Enemy;
 
 typedef struct {
@@ -192,7 +194,8 @@ typedef struct {
     int kind;
     Vector2 pos;
     float t, life, fireT, ang;
-    int hp;
+    int hp, hpMax;
+    float invT, flash;
 } Ally;
 
 typedef struct {
@@ -400,6 +403,8 @@ void zones_update(float dt);
 void zones_draw(void);
 void zone_add(int kind, Vector2 p, float r, float life, bool enemyOwned);
 int ally_add(int kind, Vector2 p, float life);
+void ally_hurt(int i, int dmg);
+void allies_hurt_area(Vector2 c, float r, int dmg);
 
 // combat.c
 Bullet *bullet_add(bool enemy, int type, Vector2 p, float ang, float spd, float dmg, Color col);

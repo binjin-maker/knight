@@ -183,7 +183,7 @@ Vector2 enemy_shot_origin(Enemy *e, float ang) {
         o = enemy_muzzle(e);
     } else if (mouthOn[e->type]) {
         float fy = e->pos.y + d->r * 0.4f + 2 - enemy_hop(e);
-        int f = (d->flags & (EF_BOSS | EF_STATIC)) ? (P.pos.x < e->pos.x ? -1 : 1) : (int)e->face;
+        int f = (d->flags & (EF_BOSS | EF_STATIC)) ? (e->seen.x < e->pos.x ? -1 : 1) : (int)e->face;
         o = (Vector2){e->pos.x + mouthX[e->type] * f, fy + mouthY[e->type]};
     }
     if (solid_at(o.x, o.y) || !line_clear(e->pos, o)) return e->pos;
@@ -247,6 +247,8 @@ int enemy_spawn(int type, Vector2 p, int room, bool elite) {
         e->seen = P.pos;
         e->seenT = 0;
         e->sees = false;
+        e->tally = -1;
+        e->tallyT = 0;
         e->mv = (Vector2){0, 0};
         if (!(d->flags & (EF_STATIC | EF_DUMMY)) && !box_free(p.x, p.y, d->r, (d->flags & EF_FLY) != 0)) e->pos = find_free_spot(p, d->r, (d->flags & EF_FLY) != 0, room);
         return i;
@@ -266,6 +268,9 @@ Enemy *nearest_enemy(Vector2 p, float maxd, int room) {
     }
     return best;
 }
+
+static Vector2 TP;
+static int TA = -1;
 
 static Color ecol(Enemy *e) { return EDEF[e->type].bcol; }
 
@@ -311,7 +316,7 @@ static void fire_pattern(Enemy *e, int atk) {
     case A_LOB: {
         Bullet *b = bullet_add(true, d->elem == EL_POISON ? PJ_GLOB : PJ_SNOWBALL, enemy_shot_origin(e, a), a, 0, dm, c);
         if (b) {
-            Vector2 base = aimSees ? (Vector2){P.pos.x + P.vel.x * 0.5f, P.pos.y + P.vel.y * 0.5f} : aimTgt;
+            Vector2 base = aimSees ? (TA >= 0 ? TP : (Vector2){P.pos.x + P.vel.x * 0.5f, P.pos.y + P.vel.y * 0.5f}) : aimTgt;
             Vector2 tp = {base.x + frange(-10, 10), base.y + frange(-10, 10)};
             b->flags = WF_ARC;
             b->start = b->pos;
@@ -393,7 +398,7 @@ static Vector2 steer_to(Enemy *e, Vector2 tgt, float spd) {
     float a = angle_to(e->pos, tgt);
     if (e->iaux[0] > 10) { e->aux[5] = a + frange(-1.8f, 1.8f); e->iaux[0] = 0; e->stT = 0.5f; }
     if (e->stT > 0) return vpolar(e->aux[5], spd);
-    if (!(d->flags & EF_FLY) && vdist(tgt, P.pos) < 1.f && !walk_clear(e->pos, tgt, d->r)) {
+    if (!(d->flags & EF_FLY) && vdist(tgt, TP) < 1.f && !walk_clear(e->pos, tgt, d->r)) {
         Vector2 fd;
         if (flow_dir(e->pos, &fd)) return (Vector2){fd.x * spd, fd.y * spd};
     }
@@ -420,8 +425,45 @@ static void separate(Enemy *e, float dt) {
 
 static void contact_damage(Enemy *e) {
     const EnemyDef *d = &EDEF[e->type];
-    if (d->contact <= 0 || buff_has(B_TRAPS)) return;
-    if (vdist(e->pos, P.pos) < d->r + 5) damage_player(d->contact, EL_NONE);
+    if (d->contact <= 0) return;
+    if (!buff_has(B_TRAPS) && vdist(e->pos, P.pos) < d->r + 5) damage_player(d->contact, EL_NONE);
+    allies_hurt_area(e->pos, d->r + 6, d->contact);
+}
+
+static void melee_hit(Enemy *e, float range, float ang, float arc, int dmg, int elem) {
+    if (!P.dead && vdist(e->pos, P.pos) < range && fabsf(remainderf(angle_to(e->pos, P.pos) - ang, 6.2832f)) < arc) damage_player(dmg, elem);
+    for (int i = 0; i < MAX_ALLY; i++) {
+        Ally *a = &allies[i];
+        if (a->on && vdist(e->pos, a->pos) < range && fabsf(remainderf(angle_to(e->pos, a->pos) - ang, 6.2832f)) < arc) ally_hurt(i, dmg);
+    }
+}
+
+static void area_hit(Vector2 c, float r, int dmg, int elem) {
+    if (vdist(c, P.pos) < r) damage_player(dmg, elem);
+    allies_hurt_area(c, r + 4, dmg);
+}
+
+static void pick_target(Enemy *e, float dt) {
+    e->tallyT -= dt;
+    if (e->tally >= MAX_ALLY || (e->tally >= 0 && !allies[e->tally].on)) { e->tally = -1; e->tallyT = 0; }
+    if (e->tallyT <= 0) {
+        e->tallyT = frange(0.5f, 0.9f);
+        float dp = vdist(e->pos, P.pos);
+        bool sp = !P.dead && dp < 260 && sight_clear(e->pos, P.pos);
+        float best = sp ? dp : 1e9f;
+        int bi = -1;
+        for (int i = 0; i < MAX_ALLY; i++) {
+            Ally *a = &allies[i];
+            if (!a->on) continue;
+            float da = vdist(e->pos, a->pos) * 1.15f;
+            if (da >= best || da > 300 || !sight_clear(e->pos, a->pos)) continue;
+            best = da;
+            bi = i;
+        }
+        if (bi >= 0 || sp) e->tally = bi;
+    }
+    TA = e->tally;
+    TP = TA >= 0 ? allies[TA].pos : P.pos;
 }
 
 static void boss_update(Enemy *e, float dt);
@@ -430,11 +472,12 @@ Vector2 enemy_hand_pub(Enemy *e) { return enemy_hand(e); }
 
 static bool perceive(Enemy *e, float dt) {
     const EnemyDef *d = &EDEF[e->type];
-    bool los = vdist(e->pos, P.pos) < 260 && sight_clear(e->pos, P.pos);
+    pick_target(e, dt);
+    bool los = vdist(e->pos, TP) < 260 && sight_clear(e->pos, TP);
     e->sees = los;
-    if (los) { e->seen = P.pos; e->seenT = 0; } else e->seenT += dt;
+    if (los) { e->seen = TP; e->seenT = 0; } else e->seenT += dt;
     aimSees = los;
-    aimTgt = los ? P.pos : e->seen;
+    aimTgt = los ? TP : e->seen;
     if (armIdx[e->type] >= 0 || mouthOn[e->type]) {
         if (d->ai == AI_SNIPER && e->state == 1) e->aim = e->aux[2];
         else if (d->ai == AI_CHARGE && (e->state == 1 || e->state == 2)) e->aim = e->aux[2];
@@ -450,9 +493,9 @@ static bool perceive(Enemy *e, float dt) {
 
 static void ai_update(Enemy *e, float dt) {
     const EnemyDef *d = &EDEF[e->type];
-    float dist = vdist(e->pos, P.pos);
     float spd = d->speed * (e->elite ? 1.1f : 1.f);
     bool los = perceive(e, dt);
+    float dist = vdist(e->pos, TP);
     e->atkT -= dt * (e->elite ? 1.25f : 1.f);
     e->stT -= dt;
     if (e->recoil > 0) e->recoil = fmaxf(0, e->recoil - dt * 20);
@@ -469,17 +512,16 @@ static void ai_update(Enemy *e, float dt) {
     case AI_SHIELD: {
         if (e->state == 0) {
             float s = d->ai == AI_SHIELD ? spd * 0.8f : spd;
-            emove(e, steer_to(e, P.pos, s), dt);
+            emove(e, steer_to(e, TP, s), dt);
             if (d->ai == AI_SHIELD) {
-                if (los) e->aux[1] = angle_to(e->pos, P.pos);
+                if (los) e->aux[1] = angle_to(e->pos, TP);
                 else if (fabsf(e->mv.x) + fabsf(e->mv.y) > 4) e->aux[1] = atan2f(e->mv.y, e->mv.x);
             }
-            if (dist < 26 && e->atkT <= 0) { e->state = 1; e->t = 0; e->lockAng = angle_to(e->pos, P.pos); e->aim = e->lockAng; }
+            if (dist < 26 && e->atkT <= 0) { e->state = 1; e->t = 0; e->lockAng = angle_to(e->pos, TP); e->aim = e->lockAng; }
         } else if (e->state == 1) {
             e->t += dt;
             if (e->t > 0.38f) {
-                float da = fabsf(remainderf(angle_to(e->pos, P.pos) - e->lockAng, 6.2832f));
-                if (vdist(e->pos, P.pos) < 31 && da < 1.35f) damage_player(d->bdmg, d->elem);
+                melee_hit(e, 31, e->lockAng, 1.35f, d->bdmg, d->elem);
                 e->swingT = 0.2f;
                 sfx_at(S_swing, e->pos, 0.4f, 0.8f);
                 e->state = 0;
@@ -492,8 +534,8 @@ static void ai_update(Enemy *e, float dt) {
         e->aux[1] -= dt;
         if (e->aux[1] <= 0) { e->aux[1] = frange(0.8f, 1.8f); e->aux[2] = rand() % 2 ? 1 : -1; }
         Vector2 v = {0, 0};
-        float a = angle_to(e->pos, P.pos);
-        if (dist > 120 || !los) v = steer_to(e, P.pos, spd);
+        float a = angle_to(e->pos, TP);
+        if (dist > 120 || !los) v = steer_to(e, TP, spd);
         else if (dist < 64) v = vpolar(a + 3.14159f, spd);
         else v = vpolar(a + 1.5708f * e->aux[2], spd * 0.7f);
         if (e->state == 1) v = (Vector2){0, 0};
@@ -510,8 +552,8 @@ static void ai_update(Enemy *e, float dt) {
     } break;
     case AI_CHARGE: {
         if (e->state == 0) {
-            emove(e, steer_to(e, P.pos, spd * 0.6f), dt);
-            if (e->atkT <= 0 && los && dist < 170) { e->state = 1; e->t = 0; e->aux[2] = angle_to(e->pos, P.pos); }
+            emove(e, steer_to(e, TP, spd * 0.6f), dt);
+            if (e->atkT <= 0 && los && dist < 170) { e->state = 1; e->t = 0; e->aux[2] = angle_to(e->pos, TP); }
             contact_damage(e);
         } else if (e->state == 1) {
             e->t += dt;
@@ -543,13 +585,13 @@ static void ai_update(Enemy *e, float dt) {
     } break;
     case AI_SNIPER: {
         if (e->state == 0) {
-            Vector2 v = (dist > 150 || e->seenT > 0.6f) ? steer_to(e, P.pos, spd) : dist < 90 ? vpolar(angle_to(P.pos, e->pos), spd) : (Vector2){0, 0};
+            Vector2 v = (dist > 150 || e->seenT > 0.6f) ? steer_to(e, TP, spd) : dist < 90 ? vpolar(angle_to(TP, e->pos), spd) : (Vector2){0, 0};
             emove(e, v, dt);
             if (e->atkT <= 0 && los) { e->state = 1; e->t = 0; }
         } else {
             e->t += dt;
             if (e->t < 0.85f) {
-                if (los) e->aux[2] = angle_to(e->pos, P.pos);
+                if (los) e->aux[2] = angle_to(e->pos, TP);
                 else if (e->seenT > 0.6f) { e->state = 0; e->atkT = 0.5f; break; }
             }
             if (e->t > 1.15f) { fire_pattern(e, A_SNIPE); e->state = 0; e->atkT = 1.f / d->rate; }
@@ -557,7 +599,7 @@ static void ai_update(Enemy *e, float dt) {
     } break;
     case AI_BOMBER: {
         if (e->state == 0) {
-            emove(e, steer_to(e, P.pos, spd), dt);
+            emove(e, steer_to(e, TP, spd), dt);
             if (dist < 22) { e->state = 1; e->t = 0; sfx_at(S_blip, e->pos, 0.5f, 1.4f); }
         } else {
             e->t += dt;
@@ -570,7 +612,7 @@ static void ai_update(Enemy *e, float dt) {
         }
     } break;
     case AI_SUMMON: {
-        Vector2 v = dist < 90 ? vpolar(angle_to(P.pos, e->pos), spd) : (dist > 150 || e->seenT > 0.6f) ? steer_to(e, P.pos, spd * 0.6f) : (Vector2){0, 0};
+        Vector2 v = dist < 90 ? vpolar(angle_to(TP, e->pos), spd) : (dist > 150 || e->seenT > 0.6f) ? steer_to(e, TP, spd * 0.6f) : (Vector2){0, 0};
         emove(e, v, dt);
         if (e->atkT <= 0) {
             if (count_type(E_RUNT, e->room) < 4 && rand() % 2) {
@@ -585,7 +627,7 @@ static void ai_update(Enemy *e, float dt) {
         e->aux[1] -= dt;
         if (e->aux[1] <= 0) {
             e->aux[1] = frange(0.5f, 1.1f);
-            e->tgt = (Vector2){P.pos.x + frange(-50, 50), P.pos.y + frange(-50, 50)};
+            e->tgt = (Vector2){TP.x + frange(-50, 50), TP.y + frange(-50, 50)};
         }
         Vector2 v = vpolar(angle_to(e->pos, e->tgt), spd);
         emove(e, v, dt);
@@ -594,15 +636,15 @@ static void ai_update(Enemy *e, float dt) {
     } break;
     case AI_TELE: {
         if (e->state == 0) {
-            emove(e, steer_to(e, P.pos, dist > 110 ? spd : 0), dt);
+            emove(e, steer_to(e, TP, dist > 110 ? spd : 0), dt);
             if (e->atkT <= 0) { e->state = 1; e->t = 0; }
         } else if (e->state == 1) {
             e->t += dt;
             if (e->t > 0.3f) {
                 for (int k = 0; k < 20; k++) {
                     float a = frange(0, 6.28f), r = frange(60, 120);
-                    Vector2 np = {P.pos.x + cosf(a) * r, P.pos.y + sinf(a) * r};
-                    if (in_room(e->room, np, 18) && !solid_at(np.x, np.y) && box_free(np.x, np.y, d->r, (d->flags & EF_FLY) != 0) && sight_clear(np, P.pos)) { e->pos = np; break; }
+                    Vector2 np = {TP.x + cosf(a) * r, TP.y + sinf(a) * r};
+                    if (in_room(e->room, np, 18) && !solid_at(np.x, np.y) && box_free(np.x, np.y, d->r, (d->flags & EF_FLY) != 0) && sight_clear(np, TP)) { e->pos = np; break; }
                 }
                 part_burst(e->pos, 12, 50, 0.4f, 2, ecol(e), PA_DOT);
                 sfx_at(S_teleport, e->pos, 0.35f, 1.2f);
@@ -612,8 +654,8 @@ static void ai_update(Enemy *e, float dt) {
         } else {
             e->t += dt;
             if (e->t > 0.4f) {
-                bool see = sight_clear(e->pos, P.pos);
-                if (see) { aimTgt = P.pos; aimSees = true; fire_pattern(e, d->atk); }
+                bool see = sight_clear(e->pos, TP);
+                if (see) { aimTgt = TP; aimSees = true; fire_pattern(e, d->atk); }
                 e->state = 0;
                 e->atkT = see ? 1.f / d->rate : 0.4f;
             }
@@ -623,7 +665,7 @@ static void ai_update(Enemy *e, float dt) {
         e->t += dt;
         if (e->t > 0.75f) {
             e->t = frange(-0.2f, 0.1f);
-            e->vel = vpolar(angle_to(e->pos, P.pos) + frange(-0.4f, 0.4f), spd * 2.6f);
+            e->vel = vpolar(angle_to(e->pos, TP) + frange(-0.4f, 0.4f), spd * 2.6f);
         }
         e->vel.x *= powf(0.02f, dt);
         e->vel.y *= powf(0.02f, dt);
@@ -631,7 +673,7 @@ static void ai_update(Enemy *e, float dt) {
         contact_damage(e);
     } break;
     case AI_LOBBER: {
-        Vector2 v = dist < 90 ? vpolar(angle_to(P.pos, e->pos), spd) : (dist > 170 || e->seenT > 2.f) ? steer_to(e, P.pos, spd) : (Vector2){0, 0};
+        Vector2 v = dist < 90 ? vpolar(angle_to(TP, e->pos), spd) : (dist > 170 || e->seenT > 2.f) ? steer_to(e, TP, spd) : (Vector2){0, 0};
         emove(e, v, dt);
         if (e->atkT <= 0 && dist < 230 && (los || e->seenT < 2.f)) { fire_pattern(e, A_LOB); e->atkT = 1.f / d->rate; sfx_at(S_bow, e->pos, 0.35f, 0.6f); }
     } break;
@@ -643,6 +685,8 @@ void enemies_update(float dt) {
     if (G.state == ST_PLAY) flow_update(dt);
     aimTgt = P.pos;
     aimSees = true;
+    TA = -1;
+    TP = P.pos;
     for (int i = 0; i < MAX_EN; i++) {
         Enemy *e = &en[i];
         if (!e->on) continue;
@@ -692,7 +736,7 @@ void enemies_update(float dt) {
             e->atkT -= dt;
             bool see = perceive(e, dt);
             if (d->ai == AI_SHOOT || d->ai == AI_TURRET) {
-                if (e->atkT <= 0 && see && vdist(e->pos, P.pos) < 230) { fire_pattern(e, d->atk); e->atkT = 1.f / d->rate; }
+                if (e->atkT <= 0 && see && vdist(e->pos, TP) < 230) { fire_pattern(e, d->atk); e->atkT = 1.f / d->rate; }
             }
             enemy_burst_update(e, dt);
             continue;
@@ -855,7 +899,7 @@ static void boss_update(Enemy *e, float dt) {
                 sfx_at(S_exp_m, e->pos, 0.7f, 0.6f);
                 bring(e, p2 ? 28 : 22, frand(), 100, PJ_ICE);
                 part_burst(e->pos, 20, 120, 0.6f, 3, rgba(230, 240, 255, 255), PA_SQUARE);
-                if (vdist(e->pos, P.pos) < 30) damage_player(2, EL_ICE);
+                area_hit(e->pos, 30, 2, EL_ICE);
             }
             if (e->t > 1.6f) e->state = 0, e->t = 0;
         } else {
@@ -978,7 +1022,7 @@ static void boss_update(Enemy *e, float dt) {
                 sfx_at(S_exp_m, e->pos, 0.7f, 0.5f);
                 bring(e, p2 ? 26 : 20, frand(), 95, PJ_GLOB);
                 zone_add(0, e->pos, 34, 5, true);
-                if (vdist(e->pos, P.pos) < 32) damage_player(2, EL_POISON);
+                area_hit(e->pos, 32, 2, EL_POISON);
             }
             if (e->t > T + 0.7f) e->state = 0, e->t = 0;
         } else if (st == 1) {
@@ -1030,7 +1074,7 @@ static void boss_update(Enemy *e, float dt) {
             }
             if (e->t > 3.0f) e->state = 0, e->t = 0;
         } else if (st == 2) {
-            boss_move_to(e, P.pos, 55 * rs, dt);
+            boss_move_to(e, TP, 55 * rs, dt);
             contact_damage(e);
             if (fmodf(e->t, 0.35f) < dt) zone_add(1, e->pos, 14, 4, true);
             if (fmodf(e->t, 0.9f) < dt) { bring(e, 12, frand(), 90, PJ_FIRE); shake_add(2); e->swingT = 0.25f; sfx_at(S_thud, e->pos, 0.6f, 0.6f); }
@@ -1083,7 +1127,7 @@ static void boss_update(Enemy *e, float dt) {
                 e->aux[0] += 0.21f;
                 for (int k = 0; k < 4; k++) bshoot(e, e->aux[0] + k * 1.5708f, 100, PJ_ORB);
             }
-            boss_move_to(e, P.pos, 30, dt);
+            boss_move_to(e, TP, 30, dt);
             if (e->t > 2.6f) e->state = 0, e->t = 0;
         } else {
             if (e->t < dt * 1.5f) {
@@ -1106,10 +1150,15 @@ static void boss_update(Enemy *e, float dt) {
                     float ang = e->aux[1] + k * 3.14159f;
                     float L = ray_wall(e->pos, ang, 400);
                     Vector2 b = Vector2Add(e->pos, vpolar(ang, L));
-                    Vector2 ab = Vector2Subtract(b, e->pos), ap = Vector2Subtract(P.pos, e->pos);
-                    float tt = clampf(Vector2DotProduct(ap, ab) / fmaxf(1, Vector2DotProduct(ab, ab)), 0, 1);
-                    Vector2 cl = Vector2Add(e->pos, Vector2Scale(ab, tt));
-                    if (vdist(cl, P.pos) < 6) damage_player(2, EL_NONE);
+                    Vector2 ab = Vector2Subtract(b, e->pos);
+                    for (int q = -1; q < MAX_ALLY; q++) {
+                        if (q >= 0 && !allies[q].on) continue;
+                        Vector2 tp = q < 0 ? P.pos : allies[q].pos;
+                        Vector2 ap = Vector2Subtract(tp, e->pos);
+                        float tt = clampf(Vector2DotProduct(ap, ab) / fmaxf(1, Vector2DotProduct(ab, ab)), 0, 1);
+                        Vector2 cl = Vector2Add(e->pos, Vector2Scale(ab, tt));
+                        if (vdist(cl, tp) < 6) { if (q < 0) damage_player(2, EL_NONE); else ally_hurt(q, 2); }
+                    }
                 }
             }
             if (e->t > 3.6f) { e->iaux[3] = 0; e->state = 0; e->t = 0; }
@@ -1380,10 +1429,33 @@ void enemy_draw(Enemy *e) {
 int ally_add(int kind, Vector2 p, float life) {
     for (int i = 0; i < MAX_ALLY; i++) {
         if (allies[i].on) continue;
-        allies[i] = (Ally){true, kind, p, 0, life, 0, 0, 0};
+        int hp = buff_has(B_PACK) ? 45 : 30;
+        allies[i] = (Ally){true, kind, p, 0, life, 0, P.aim, hp, hp, 0, 0};
         return i;
     }
     return -1;
+}
+
+void ally_hurt(int i, int dmg) {
+    Ally *a = &allies[i];
+    if (!a->on || a->invT > 0 || dmg <= 0) return;
+    a->hp -= dmg;
+    a->invT = 0.1f;
+    a->flash = 0.12f;
+    sfx_at(S_armor, a->pos, 0.3f, 1.4f);
+    part_burst(a->pos, 4, 50, 0.3f, 1, rgba(255, 220, 120, 255), PA_SPARK);
+    if (a->hp <= 0) {
+        a->on = false;
+        part_add(PA_FLASH, a->pos, (Vector2){0, 0}, 0.2f, 14, rgba(255, 240, 200, 255));
+        part_burst(a->pos, 16, 90, 0.6f, 2, rgba(240, 180, 50, 255), PA_SQUARE);
+        part_burst(a->pos, 10, 60, 0.7f, 5, rgba(90, 80, 80, 170), PA_SMOKE);
+        sfx_at(S_die_bot, a->pos, 0.5f, 1.2f);
+    }
+}
+
+void allies_hurt_area(Vector2 c, float r, int dmg) {
+    for (int i = 0; i < MAX_ALLY; i++)
+        if (allies[i].on && vdist(allies[i].pos, c) < r) ally_hurt(i, dmg);
 }
 
 void allies_update(float dt) {
@@ -1391,12 +1463,24 @@ void allies_update(float dt) {
         Ally *a = &allies[i];
         if (!a->on) continue;
         a->t += dt;
+        if (a->invT > 0) a->invT -= dt;
+        if (a->flash > 0) a->flash -= dt;
         if (a->t > a->life) { a->on = false; part_burst(a->pos, 10, 60, 0.4f, 2, rgba(200, 200, 220, 255), PA_SQUARE); continue; }
         a->fireT -= dt;
-        Enemy *t = nearest_enemy(a->pos, 200, G.curRoom);
+        Enemy *t = NULL;
+        float bd = 200;
+        for (int k = 0; k < MAX_EN; k++) {
+            Enemy *e = &en[k];
+            if (!e->on || e->spawnT > 0 || (G.curRoom >= 0 && e->room != G.curRoom)) continue;
+            float d = vdist(a->pos, e->pos);
+            if (d >= bd || !sight_clear(a->pos, e->pos)) continue;
+            bd = d;
+            t = e;
+        }
         if (t) {
-            a->ang = angle_to(a->pos, t->pos);
-            if (a->fireT <= 0 && line_clear(a->pos, t->pos)) {
+            float diff = remainderf(angle_to(a->pos, t->pos) - a->ang, 6.2832f);
+            a->ang += diff * clampf(dt * 16, 0, 1);
+            if (a->fireT <= 0 && fabsf(diff) < 0.3f) {
                 float dm = 5 * (buff_has(B_PACK) ? 1.5f : 1.f) * (1 + G.area * 0.3f);
                 Bullet *b = bullet_add(false, PJ_BULLET, Vector2Add(a->pos, vpolar(a->ang, 8)), a->ang + frange(-0.05f, 0.05f), 300, dm, rgba(255, 220, 90, 255));
                 if (b) b->r = 2;
@@ -1413,12 +1497,18 @@ void allies_draw(void) {
         if (!a->on) continue;
         spr(G_SHADOW, a->pos.x, a->pos.y + 5, false, rgba(255, 255, 255, 90));
         float x = a->pos.x - icam.x, y = a->pos.y - icam.y;
-        DrawRectangle((int)x - 5, (int)y - 2, 10, 7, rgba(40, 40, 50, 255));
-        DrawRectangle((int)x - 4, (int)y - 1, 8, 5, rgba(240, 180, 50, 255));
-        DrawRectangle((int)x - 3, (int)y - 6, 6, 5, rgba(40, 40, 50, 255));
-        DrawRectangle((int)x - 2, (int)y - 5, 4, 3, rgba(160, 170, 190, 255));
+        bool fl = a->flash > 0;
+        DrawRectangle((int)x - 5, (int)y - 2, 10, 7, fl ? WHITE : rgba(40, 40, 50, 255));
+        DrawRectangle((int)x - 4, (int)y - 1, 8, 5, fl ? WHITE : rgba(240, 180, 50, 255));
+        DrawRectangle((int)x - 3, (int)y - 6, 6, 5, fl ? WHITE : rgba(40, 40, 50, 255));
+        DrawRectangle((int)x - 2, (int)y - 5, 4, 3, fl ? WHITE : rgba(160, 170, 190, 255));
         Vector2 m = vpolar(a->ang, 8);
-        DrawLineEx((Vector2){x, y - 4}, (Vector2){x + m.x, y - 4 + m.y}, 2, rgba(60, 60, 70, 255));
+        DrawLineEx((Vector2){x, y - 4}, (Vector2){x + m.x, y - 4 + m.y}, 2, fl ? WHITE : rgba(60, 60, 70, 255));
+        if (a->hp < a->hpMax && a->hpMax > 0) {
+            float k = clampf((float)a->hp / a->hpMax, 0, 1);
+            DrawRectangle((int)x - 7, (int)y - 13, 14, 3, rgba(20, 16, 24, 230));
+            DrawRectangle((int)x - 6, (int)y - 12, (int)roundf(12 * k), 1, k > 0.5f ? rgba(120, 230, 110, 255) : k > 0.25f ? rgba(240, 200, 70, 255) : rgba(240, 80, 70, 255));
+        }
         if (a->life - a->t < 2 && ((int)(a->t * 8)) % 2) DrawRectangle((int)x - 1, (int)y - 9, 2, 2, rgba(255, 80, 80, 255));
     }
 }
@@ -1464,6 +1554,7 @@ void zones_update(float dt) {
                 else if (z->kind == 1) { if (!buff_has(B_FIREPROOF)) damage_player(1, EL_FIRE); }
                 else if (z->kind == 4) P.slowT = 1.f;
             }
+            if (tick && z->kind == 1) allies_hurt_area(z->pos, z->r, 1);
         } else if (tick) {
             for (int k = 0; k < MAX_EN; k++) {
                 Enemy *e = &en[k];

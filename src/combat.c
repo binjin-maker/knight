@@ -239,6 +239,7 @@ void explode(Vector2 p, float r, float dmg, bool enemyOwned, int elem) {
     shake_add(fminf(6, r / 9));
     if (enemyOwned) {
         if (vdist(p, P.pos) < r + 3) damage_player((int)fmaxf(1, dmg), elem);
+        allies_hurt_area(p, r + 4, (int)fmaxf(1, dmg));
     } else {
         for (int i = 0; i < MAX_EN; i++) {
             Enemy *e = &en[i];
@@ -409,9 +410,11 @@ void bullets_update(float dt) {
                         part_burst(b->pos, 10, 80, 0.4f, 2, rgba(240, 250, 255, 255), PA_SQUARE);
                         sfx_at(S_pop, b->pos, 0.4f, 0.8f);
                         if (vdist(b->pos, P.pos) < 12) damage_player((int)b->dmg, EL_ICE);
+                        allies_hurt_area(b->pos, 14, (int)fmaxf(1, b->dmg));
                         b->on = false;
                     } else {
                         if (vdist(b->pos, P.pos) < 12) damage_player((int)b->dmg, b->elem);
+                        allies_hurt_area(b->pos, 14, (int)fmaxf(1, b->dmg));
                         bullet_end(b);
                     }
                 } else bullet_end(b);
@@ -492,8 +495,10 @@ void bullets_update(float dt) {
                     }
                     break;
                 }
+                bool hitAlly = false;
                 for (int k = 0; k < MAX_ALLY; k++)
-                    if (allies[k].on && vdist(allies[k].pos, b->pos) < 6) { b->on = false; break; }
+                    if (allies[k].on && vdist(allies[k].pos, b->pos) < b->r + 5) { ally_hurt(k, (int)fmaxf(1, b->dmg)); bullet_end(b); hitAlly = true; break; }
+                if (hitAlly) break;
             } else {
                 for (int k = 0; k < MAX_EN && b->on; k++) {
                     Enemy *e = &en[k];

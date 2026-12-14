@@ -634,6 +634,104 @@ int main(void) {
             if (getenv("KS_PXY")) { float dx = 0, dy = 0; sscanf(getenv("KS_PXY"), "%f,%f", &dx, &dy); P.pos.x += dx; P.pos.y += dy; update_camera(0, true); }
             if (strstr(testMode, "hero")) { for (int i = 0; i < MAX_PROP; i++) if (props[i].on && props[i].kind == PR_HERO && props[i].sub == 4) { P.pos = props[i].pos; P.pos.y += 12; } update_camera(0, true); }
         }
+        else if (!strcmp(testMode, "allytest")) {
+            int fails = 0;
+            float dt = 1.f / 60;
+            for (int trial = 0; trial < 4; trial++) {
+                game_start_run();
+                G.buffPick = false;
+                G.devGod = 1;
+                int ri = -1, best = 0;
+                for (int i = 0; i < G.nrooms; i++) if (rooms[i].type == R_COMBAT && rooms[i].w * rooms[i].h > best) { best = rooms[i].w * rooms[i].h; ri = i; }
+                Room *r = &rooms[ri];
+                for (int y = r->y; y < r->y + r->h; y++) for (int x = r->x; x < r->x + r->w; x++) if (tile[y][x] != T_FLOOR) tile[y][x] = T_FLOOR;
+                for (int i = 0; i < MAX_EN; i++) en[i].on = false;
+                for (int i = 0; i < MAX_BUL; i++) bul[i].on = false;
+                for (int i = 0; i < MAX_ALLY; i++) allies[i].on = false;
+                r->state = 1;
+                G.curRoom = ri;
+                Vector2 c = room_center(ri);
+                float hw = (r->w / 2 - 2) * TILE;
+                P.pos = (Vector2){c.x - hw, c.y};
+                int ai = ally_add(0, (Vector2){c.x + 30, c.y}, 999);
+                int spawned = 0;
+                for (int k = 0; k < 10; k++) {
+                    int t = (trial * 10 + k * 3) % 40;
+                    if (t == 5 || t == 13) t++;
+                    int i = enemy_spawn(t, (Vector2){c.x + frange(60, hw), c.y + frange(-60, 60)}, ri, false);
+                    if (i >= 0) { en[i].spawnT = 0; en[i].hp = en[i].hpMax = 99999; spawned++; }
+                }
+                int onT = 0, alive = 0;
+                float firstHit = -1, destroyed = -1, back = -1;
+                for (int f = 0; f < 60 * 40; f++) {
+                    if (allies[ai].on) allies[ai].fireT = 99;
+                    enemies_update(dt);
+                    allies_update(dt);
+                    zones_update(dt);
+                    bullets_update(dt);
+                    P.hp = P.hpMax;
+                    float tsec = f * dt;
+                    if (f == 120) for (int i = 0; i < MAX_EN; i++) if (en[i].on && !(EDEF[en[i].type].flags & EF_MINION)) { alive++; onT += en[i].tally == ai; }
+                    if (firstHit < 0 && allies[ai].on && allies[ai].hp < allies[ai].hpMax) firstHit = tsec;
+                    if (destroyed < 0 && !allies[ai].on) destroyed = tsec;
+                    if (destroyed >= 0 && back < 0) {
+                        bool all = true;
+                        for (int i = 0; i < MAX_EN; i++) if (en[i].on && en[i].tally != -1) all = false;
+                        if (all) back = tsec - destroyed;
+                    }
+                    if (back >= 0) break;
+                }
+                bool ok = alive > 0 && onT * 10 >= alive * 7 && firstHit >= 0 && firstHit < 4 && destroyed > 0 && back >= 0 && back < 1.5f;
+                printf("allytest %d: %d enemies, %d/%d target the turret after 2s, first hit %.1fs, destroyed %.1fs, all back on player %.2fs later -> %s\n",
+                       trial, spawned, onT, alive, firstHit, destroyed, back, ok ? "OK" : "FAIL");
+                if (!ok) fails++;
+
+                for (int i = 0; i < MAX_EN; i++) en[i].on = false;
+                for (int i = 0; i < MAX_BUL; i++) bul[i].on = false;
+                Vector2 A = {c.x - 40, c.y}, B = {c.x + 40, c.y};
+                int tx = (int)(c.x / TILE), ty = (int)(c.y / TILE);
+                for (int y = ty - 2; y <= ty + 2; y++) tile[y][tx] = T_WALL;
+                int tu = ally_add(0, A, 999);
+                allies[tu].ang = 3.14159f;
+                int ei = enemy_spawn(0, B, ri, false);
+                en[ei].spawnT = 0;
+                en[ei].freezeT = 999;
+                en[ei].hp = en[ei].hpMax = 99999;
+                int shotsHidden = 0, shotsSeen = 0;
+                float angHidden = 0;
+                for (int f = 0; f < 60; f++) {
+                    allies_update(dt);
+                    for (int i = 0; i < MAX_BUL; i++) if (bul[i].on && !bul[i].enemy) { shotsHidden++; bul[i].on = false; }
+                    angHidden = fmaxf(angHidden, fabsf(remainderf(allies[tu].ang - 3.14159f, 6.2832f)));
+                }
+                for (int y = ty - 2; y <= ty + 2; y++) tile[y][tx] = T_FLOOR;
+                for (int f = 0; f < 40; f++) {
+                    allies_update(dt);
+                    for (int i = 0; i < MAX_BUL; i++) if (bul[i].on && !bul[i].enemy) { shotsSeen++; bul[i].on = false; }
+                }
+                float aimErr = fabsf(remainderf(allies[tu].ang - angle_to(A, B), 6.2832f));
+                bool ok2 = shotsHidden == 0 && angHidden < 0.01f && shotsSeen > 0 && aimErr < 0.1f;
+                printf("allytest %d: turret behind wall turned %.3f rad, fired %d | in the open aim error %.3f rad, fired %d -> %s\n", trial, angHidden, shotsHidden, aimErr, shotsSeen, ok2 ? "OK" : "FAIL");
+                if (!ok2) fails++;
+                game_over(false);
+            }
+            game_start_doom();
+            G.buffPick = false;
+            G.devGod = 1;
+            int a0 = G.doomArena[0];
+            Vector2 c = room_center(a0);
+            P.pos = (Vector2){c.x, c.y + 70};
+            for (int f = 0; f < 70; f++) world_update(dt);
+            int bi = G.bossIdx;
+            P.pos = (Vector2){c.x - (rooms[a0].w / 2 - 2) * TILE, c.y + (rooms[a0].h / 2 - 2) * TILE};
+            int tb = ally_add(0, (Vector2){en[bi].pos.x + 50, en[bi].pos.y}, 999);
+            for (int f = 0; f < 90; f++) { allies[tb].fireT = 99; enemies_update(dt); allies_update(dt); bullets_update(dt); P.hp = P.hpMax; }
+            bool bok = en[bi].on && (en[bi].tally == tb || !allies[tb].on || allies[tb].hp < allies[tb].hpMax);
+            printf("allytest boss %s: targets turret %d, turret hp %d/%d -> %s\n", EDEF[en[bi].type].name, en[bi].tally == tb, allies[tb].hp, allies[tb].hpMax, bok ? "OK" : "FAIL");
+            if (!bok) fails++;
+            printf("allytest: %d failures\n", fails);
+            exit(0);
+        }
         else if (!strcmp(testMode, "enragetest")) {
             int fails = 0;
             for (int b = 0; b < NBIOME; b++) {
