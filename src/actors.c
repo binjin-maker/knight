@@ -517,7 +517,7 @@ static void ai_update(Enemy *e, float dt) {
     e->stT -= dt;
     if (e->recoil > 0) e->recoil = fmaxf(0, e->recoil - dt * 20);
     if (e->swingT > 0) e->swingT -= dt;
-    enemy_burst_update(e, dt);
+    if (d->ai != AI_BOSS) enemy_burst_update(e, dt);
     switch (d->ai) {
     case AI_DUMMY:
         if (e->aux[4] > 0) e->aux[4] -= dt;
@@ -762,6 +762,340 @@ void enemies_update(float dt) {
     }
 }
 
+// ---------------------------------------------------------------- telegraphed ground attacks
+enum { WK_CIRCLE, WK_LINE };
+enum { FX_NONE, FX_BLAST, FX_SPIKES, FX_ICICLE, FX_GEYSER, FX_LAVA, FX_SAND, FX_ORBITAL, FX_LASER, FX_SLAM, FX_SUMMON, FX_SWORD, FX_SNARE };
+typedef struct {
+    bool on, fired, danger;
+    unsigned char kind, fx;
+    Vector2 a, b;
+    float r, t, life, after;
+    int dmg, elem, arg, room;
+    Color col;
+} Warn;
+#define MAX_WARN 160
+static Warn warns[MAX_WARN];
+
+void warns_clear(void) { memset(warns, 0, sizeof warns); }
+int warns_active(void) {
+    int n = 0;
+    for (int i = 0; i < MAX_WARN; i++) n += warns[i].on;
+    return n;
+}
+
+static Warn *warn_add(int kind, int fx, Vector2 a, Vector2 b, float r, float fuse, int dmg, int elem, Color col, int arg, int room) {
+    for (int i = 0; i < MAX_WARN; i++) {
+        if (warns[i].on) continue;
+        warns[i] = (Warn){true, false, fx != FX_SUMMON, (unsigned char)kind, (unsigned char)fx, a, b, r, 0, fmaxf(0.05f, fuse), 0, dmg, elem, arg, room, col};
+        return &warns[i];
+    }
+    return NULL;
+}
+
+static Warn *warn_circle(Enemy *e, Vector2 c, float r, float fuse, int fx, int dmg, int elem, Color col) {
+    if (fx != FX_NONE && fx != FX_SUMMON && (!in_room(e->room, c, 6) || solid_at(c.x, c.y))) return NULL;
+    return warn_add(WK_CIRCLE, fx, c, c, r, fuse, dmg, elem, col, 0, e->room);
+}
+
+static Warn *warn_line(Enemy *e, Vector2 a, Vector2 b, float hw, float fuse, int fx, int dmg, int elem, Color col) {
+    return warn_add(WK_LINE, fx, a, b, hw, fuse, dmg, elem, col, 0, e->room);
+}
+
+static void summon_circle(Enemy *e, int type, Vector2 p, Color c) {
+    float pace = G.mode == MODE_DOOM ? G.doomPace : 1.f;
+    Warn *w = warn_add(WK_CIRCLE, FX_SUMMON, p, p, 12, 0.8f / pace, 0, 0, c, type, e->room);
+    (void)w;
+}
+
+static float seg_dist(Vector2 p, Vector2 a, Vector2 b) {
+    Vector2 ab = Vector2Subtract(b, a), ap = Vector2Subtract(p, a);
+    float t = clampf(Vector2DotProduct(ap, ab) / fmaxf(1e-4f, Vector2DotProduct(ab, ab)), 0, 1);
+    return vdist(p, Vector2Add(a, Vector2Scale(ab, t)));
+}
+
+static bool warn_covers(Warn *w, Vector2 p, float pad) {
+    if (w->kind == WK_CIRCLE) return vdist(p, w->a) < w->r + pad;
+    return seg_dist(p, w->a, w->b) < w->r + pad;
+}
+
+static void warn_hit(Warn *w) {
+    if (w->dmg <= 0) return;
+    if (!P.dead && warn_covers(w, P.pos, 3)) damage_player(w->dmg, w->elem);
+    for (int i = 0; i < MAX_ALLY; i++)
+        if (allies[i].on && warn_covers(w, allies[i].pos, 4)) ally_hurt(i, w->dmg);
+}
+
+static Vector2 warn_point(Warn *w, float k) { return w->kind == WK_CIRCLE ? w->a : (Vector2){w->a.x + (w->b.x - w->a.x) * k, w->a.y + (w->b.y - w->a.y) * k}; }
+static float warn_len(Warn *w) { return w->kind == WK_CIRCLE ? 0 : vdist(w->a, w->b); }
+
+static void warn_burst(Warn *w, int n, float spd, float sz, int pa, Color c) {
+    int steps = w->kind == WK_LINE ? (int)(warn_len(w) / 12) + 1 : 1;
+    for (int s = 0; s < steps; s++) {
+        Vector2 p = warn_point(w, steps > 1 ? (float)s / (steps - 1) : 0);
+        part_burst(p, n, spd, 0.5f, sz, c, pa);
+    }
+}
+
+static void warn_fire(Warn *w) {
+    w->fired = true;
+    w->t = 0;
+    w->after = 0;
+    Color c = w->col;
+    switch (w->fx) {
+    case FX_NONE: w->on = false; return;
+    case FX_BLAST: explode(w->a, w->r, (float)w->dmg, true, w->elem); w->on = false; return;
+    case FX_SPIKES:
+        warn_hit(w);
+        warn_burst(w, 5, 70, 2, PA_SHARD, c);
+        sfx_at(S_stab, w->a, 0.35f, frange(0.6f, 0.8f));
+        w->after = 0.4f;
+        break;
+    case FX_ICICLE:
+        warn_hit(w);
+        for (int k = 0; k < 4; k++) {
+            Bullet *b = bullet_add(true, PJ_ICE, w->a, k * 1.5708f + frange(0, 0.8f), 70, 1, rgba(200, 240, 255, 255));
+            if (b) { b->gen = 1; b->life = b->maxLife = 1.1f; }
+        }
+        part_burst(w->a, 14, 90, 0.5f, 2, rgba(220, 245, 255, 255), PA_SHARD);
+        sfx_at(S_freeze, w->a, 0.35f, frange(1.1f, 1.3f));
+        shake_add(1.5f);
+        w->on = false;
+        return;
+    case FX_GEYSER:
+        warn_hit(w);
+        zone_add(0, w->a, w->r, 3.0f, true);
+        for (int k = 0; k < 14; k++) part_add(PA_DOT, (Vector2){w->a.x + frange(-w->r * 0.6f, w->r * 0.6f), w->a.y}, (Vector2){frange(-20, 20), -frange(60, 150)}, 0.7f, 2, c);
+        sfx_at(S_pop, w->a, 0.45f, 0.6f);
+        w->after = 0.45f;
+        break;
+    case FX_LAVA: {
+        warn_hit(w);
+        int steps = w->kind == WK_LINE ? (int)(warn_len(w) / 18) + 1 : 1;
+        for (int s = 0; s < steps; s++) zone_add(1, warn_point(w, steps > 1 ? (float)s / (steps - 1) : 0), w->kind == WK_LINE ? w->r + 3 : w->r, 3.5f, true);
+        warn_burst(w, 4, 80, 1, PA_EMBER, rgba(255, 170, 60, 255));
+        sfx_at(S_exp_s, w->a, 0.4f, 0.7f);
+        shake_add(2);
+        w->on = false;
+        return;
+    }
+    case FX_SAND:
+        warn_hit(w);
+        zone_add(6, w->a, w->r, 4.5f, true);
+        part_burst(w->a, 16, 60, 0.6f, 3, rgba(230, 200, 130, 200), PA_SMOKE);
+        sfx_at(S_thud, w->a, 0.4f, 0.5f);
+        w->on = false;
+        return;
+    case FX_ORBITAL:
+        warn_hit(w);
+        for (int k = 0; k < 8; k++) {
+            Bullet *b = bullet_add(true, PJ_BOLTP, w->a, k * 0.785f, 95, 1, c);
+            if (b) b->life = b->maxLife = 2.0f;
+        }
+        part_add(PA_FLASH, w->a, (Vector2){0, 0}, 0.25f, w->r * 1.4f, rgba(255, 240, 230, 255));
+        part_burst(w->a, 18, 120, 0.5f, 2, c, PA_SPARK);
+        light_add(w->a.x, w->a.y, 120, c);
+        sfx_at(S_laser_b, w->a, 0.5f, 0.8f);
+        shake_add(4);
+        w->after = 0.35f;
+        break;
+    case FX_LASER:
+        warn_hit(w);
+        sfx_at(S_laser_m, w->a, 0.35f, 0.7f);
+        warn_burst(w, 1, 40, 1, PA_SPARK, c);
+        w->after = 0.22f;
+        break;
+    case FX_SLAM: {
+        warn_hit(w);
+        shake_add(5);
+        sfx_at(S_thud, w->b, 0.8f, 0.5f);
+        warn_burst(w, 3, 90, 4, PA_SMOKE, rgba(200, 200, 210, 180));
+        float ang = angle_to(w->a, w->b);
+        for (int k = -2; k <= 2; k++) {
+            Bullet *b = bullet_add(true, PJ_WAVE, w->b, ang + k * 0.32f, 120, 1, c);
+            if (b) b->life = b->maxLife = 2.0f;
+        }
+        w->after = 0.3f;
+        break;
+    }
+    case FX_SUMMON:
+        spawn_minion(w->arg, w->a, w->room);
+        part_burst(w->a, 16, 70, 0.6f, 2, c, PA_DOT);
+        sfx_at(S_spawn, w->a, 0.4f, 0.8f);
+        w->on = false;
+        return;
+    case FX_SWORD:
+        warn_hit(w);
+        part_burst(w->a, 10, 90, 0.4f, 1, rgba(255, 240, 200, 255), PA_SPARK);
+        sfx_at(S_swing_heavy, w->a, 0.35f, frange(1.0f, 1.2f));
+        shake_add(1.5f);
+        w->after = 0.6f;
+        break;
+    case FX_SNARE:
+        warn_hit(w);
+        if (!P.dead && warn_covers(w, P.pos, 2)) P.slowT = fmaxf(P.slowT, 2.0f);
+        part_burst(w->a, 12, 60, 0.6f, 2, rgba(90, 200, 80, 255), PA_SQUARE);
+        sfx_at(S_swing2, w->a, 0.35f, 0.6f);
+        w->after = 1.2f;
+        break;
+    }
+}
+
+void warns_update(float dt) {
+    for (int i = 0; i < MAX_WARN; i++) {
+        Warn *w = &warns[i];
+        if (!w->on) continue;
+        w->t += dt;
+        if (!w->fired) {
+            if (w->t >= w->life) warn_fire(w);
+        } else if (w->t >= w->after) w->on = false;
+    }
+}
+
+static void draw_band(Vector2 a, Vector2 b, float hw, Color c) {
+    float L = vdist(a, b), ang = angle_to(a, b) * RAD2DEG;
+    DrawRectanglePro((Rectangle){a.x - icam.x, a.y - icam.y, L, hw * 2}, (Vector2){0, hw}, ang, c);
+}
+
+static Color cshade(Color c, float k) { return (Color){(unsigned char)(c.r * k), (unsigned char)(c.g * k), (unsigned char)(c.b * k), c.a}; }
+
+static void spike(float x, float y, float h, Color c) {
+    if (h < 1) return;
+    float sx = x - icam.x, sy = y - icam.y;
+    Color ol = rgba(26, 18, 30, 255);
+    DrawTriangle((Vector2){sx - 5, sy + 1}, (Vector2){sx + 5, sy + 1}, (Vector2){sx, sy - h - 2}, ol);
+    DrawTriangle((Vector2){sx - 3.5f, sy}, (Vector2){sx + 3.5f, sy}, (Vector2){sx, sy - h}, cshade(c, 0.62f));
+    DrawTriangle((Vector2){sx - 1.5f, sy}, (Vector2){sx + 2.5f, sy}, (Vector2){sx, sy - h}, c);
+    DrawLineV((Vector2){sx, sy - h + 1}, (Vector2){sx, sy - h * 0.45f}, rgba(255, 255, 255, 170));
+}
+
+static const Color DANGER = {255, 56, 44, 255};
+
+void warns_draw(void) {
+    gfx_overlay_begin();
+    for (int i = 0; i < MAX_WARN; i++) {
+        Warn *w = &warns[i];
+        if (!w->on || w->fired) continue;
+        float k = clampf(w->t / w->life, 0, 1);
+        bool late = k > 0.7f && fmodf(w->t, 0.14f) < 0.07f;
+        Color c = w->danger ? DANGER : w->col;
+        if (w->fx == FX_SUMMON) {
+            float x = w->a.x - icam.x, y = w->a.y - icam.y, rot = w->t * 4;
+            DrawCircle((int)x, (int)y, w->r * (0.4f + 0.6f * k), cfade(c, 0.22f));
+            DrawCircleLines((int)x, (int)y, w->r, cfade(c, 0.9f));
+            DrawCircleLines((int)x, (int)y, w->r * 0.6f, cfade(c, 0.6f));
+            for (int q = 0; q < 4; q++) {
+                float a0 = rot + q * 1.5708f;
+                DrawRectangle((int)(x + cosf(a0) * w->r) - 1, (int)(y + sinf(a0) * w->r) - 1, 3, 3, c);
+            }
+            continue;
+        }
+        float fa = (w->danger ? 0.13f + 0.13f * k : 0.10f + 0.10f * k) * (late ? 1.5f : 1.f);
+        if (w->kind == WK_CIRCLE) {
+            float x = w->a.x - icam.x, y = w->a.y - icam.y;
+            DrawCircle((int)x, (int)y, w->r, cfade(c, fa));
+            DrawCircle((int)x, (int)y, w->r * k, cfade(c, 0.26f));
+            DrawCircleLines((int)x, (int)y, w->r, cfade(late ? WHITE : c, 0.95f));
+        } else {
+            draw_band(w->a, w->b, w->r, cfade(c, fa));
+            draw_band(w->a, warn_point(w, k), w->r, cfade(c, 0.24f));
+            Vector2 n = vpolar(angle_to(w->a, w->b) + 1.5708f, w->r);
+            for (int s2 = -1; s2 <= 1; s2 += 2) {
+                Vector2 p = {w->a.x + n.x * s2 - icam.x, w->a.y + n.y * s2 - icam.y}, q = {w->b.x + n.x * s2 - icam.x, w->b.y + n.y * s2 - icam.y};
+                DrawLineV(p, q, cfade(late ? WHITE : c, 0.95f));
+            }
+        }
+    }
+    gfx_overlay_end();
+    for (int i = 0; i < MAX_WARN; i++) {
+        Warn *w = &warns[i];
+        if (!w->on || !w->fired) continue;
+        float f = clampf(w->t / fmaxf(0.01f, w->after), 0, 1);
+        if (w->fx == FX_SPIKES) {
+            float h = 13 * fminf(1, f * 5) * (f > 0.65f ? (1 - f) / 0.35f : 1);
+            Color dk = rgba(20, 14, 22, (int)(110 * (1 - f)));
+            if (w->kind == WK_CIRCLE) {
+                static const float SX[5] = {0, -6, 6, -3, 4}, SY[5] = {2, 0, 1, -4, -3};
+                DrawEllipse((int)(w->a.x - icam.x), (int)(w->a.y - icam.y), w->r * 0.75f, w->r * 0.4f, dk);
+                for (int q = 1; q < 5; q++) spike(w->a.x + SX[q] * w->r / 12, w->a.y + SY[q] * w->r / 12, h * 0.75f, w->col);
+                spike(w->a.x + SX[0], w->a.y + SY[0], h, w->col);
+            } else {
+                int n = (int)(warn_len(w) / 9) + 1;
+                for (int q = 0; q < n; q++) {
+                    Vector2 p = warn_point(w, n > 1 ? (float)q / (n - 1) : 0);
+                    DrawEllipse((int)(p.x - icam.x), (int)(p.y - icam.y), 6, 3, dk);
+                    spike(p.x + ((q * 7) % 5 - 2), p.y + ((q * 3) % 3 - 1), h * (0.7f + 0.3f * ((q * 5) % 3) / 2.f), w->col);
+                }
+            }
+        } else if (w->fx == FX_SNARE) {
+            for (int q = 0; q < 7; q++) {
+                float a0 = q * 0.8976f + w->a.x * 0.01f;
+                Vector2 c0 = {w->a.x - icam.x, w->a.y - icam.y};
+                Vector2 p = {c0.x + cosf(a0) * w->r * 0.85f, c0.y + sinf(a0) * w->r * 0.6f};
+                DrawLineEx(c0, p, 3, cfade(rgba(26, 18, 30, 255), 1 - f * 0.7f));
+                DrawLineEx(c0, p, 1.5f, cfade(rgba(110, 190, 70, 255), 1 - f * 0.7f));
+            }
+        } else if (w->fx == FX_SWORD) {
+            float x = w->a.x - icam.x, y = w->a.y - icam.y, a0 = 1 - f;
+            DrawEllipse((int)x, (int)y + 1, 5, 2, rgba(20, 14, 22, (int)(110 * a0)));
+            DrawRectangle((int)x - 2, (int)y - 15, 5, 16, cfade(rgba(26, 18, 30, 255), a0));
+            DrawRectangle((int)x - 1, (int)y - 14, 3, 14, cfade(rgba(220, 228, 240, 255), a0));
+            DrawRectangle((int)x - 5, (int)y - 17, 11, 3, cfade(rgba(26, 18, 30, 255), a0));
+            DrawRectangle((int)x - 4, (int)y - 16, 9, 1, cfade(rgba(220, 170, 70, 255), a0));
+            DrawRectangle((int)x - 1, (int)y - 21, 3, 4, cfade(rgba(110, 70, 45, 255), a0));
+        } else if (w->fx == FX_SLAM) {
+            float x = w->b.x - icam.x, y = w->b.y - icam.y;
+            DrawCircleLines((int)x, (int)y, 8 + f * 40, cfade(rgba(235, 235, 245, 255), 1 - f));
+            DrawCircleLines((int)x, (int)y, 6 + f * 32, cfade(w->col, 1 - f));
+            draw_band(w->a, w->b, w->r * (1 - f), rgba(235, 240, 255, (int)(90 * (1 - f))));
+        } else if (w->fx == FX_GEYSER) {
+            float x = w->a.x - icam.x, y = w->a.y - icam.y;
+            float hgt = 34 * sinf(3.14159f * f), wd = w->r * 0.55f * (1 - f * 0.5f);
+            DrawRectangle((int)(x - wd), (int)(y - hgt), (int)(wd * 2), (int)hgt, cfade(w->col, 0.75f));
+            DrawRectangle((int)(x - wd * 0.4f), (int)(y - hgt), (int)(wd * 0.8f), (int)hgt, rgba(230, 255, 200, 200));
+            DrawEllipse((int)x, (int)(y - hgt), wd * 1.3f, wd * 0.6f, cfade(w->col, 0.9f));
+        }
+    }
+}
+
+void warns_draw_top(void) {
+    gfx_overlay_begin();
+    for (int i = 0; i < MAX_WARN; i++) {
+        Warn *w = &warns[i];
+        if (!w->on) continue;
+        if (!w->fired && (w->fx == FX_ICICLE || w->fx == FX_SWORD)) {
+            float k = clampf(w->t / w->life, 0, 1);
+            if (k < 0.55f) continue;
+            float drop = (1 - (k - 0.55f) / 0.45f) * 90;
+            float x = w->a.x - icam.x, y = w->a.y - icam.y - drop;
+            if (w->fx == FX_ICICLE) {
+                DrawTriangle((Vector2){x - 4, y - 14}, (Vector2){x, y}, (Vector2){x + 4, y - 14}, rgba(200, 240, 255, 255));
+                DrawLineV((Vector2){x - 4, y - 14}, (Vector2){x, y}, rgba(40, 60, 90, 255));
+                DrawLineV((Vector2){x + 4, y - 14}, (Vector2){x, y}, rgba(40, 60, 90, 255));
+                DrawLineV((Vector2){x - 1, y - 12}, (Vector2){x - 1, y - 4}, WHITE);
+            } else {
+                DrawRectangle((int)x - 1, (int)y - 14, 3, 14, rgba(220, 228, 240, 255));
+                DrawRectangle((int)x - 4, (int)y - 16, 9, 2, rgba(200, 160, 60, 255));
+                DrawRectangle((int)x - 1, (int)y - 21, 3, 5, rgba(90, 60, 40, 255));
+            }
+            continue;
+        }
+        if (!w->fired) continue;
+        float f = clampf(w->t / fmaxf(0.01f, w->after), 0, 1);
+        if (w->fx == FX_ORBITAL) {
+            float x = w->a.x - icam.x, y = w->a.y - icam.y;
+            float wd = w->r * 0.9f * (1 - f);
+            DrawRectangle((int)(x - wd), 0, (int)(wd * 2), (int)y, cfade(w->col, 0.55f * (1 - f)));
+            DrawRectangle((int)(x - wd * 0.4f), 0, (int)(wd * 0.8f), (int)y, cfade(WHITE, 0.8f * (1 - f)));
+            glow_add(w->a.x, w->a.y, w->r * 2, cfade(w->col, 0.6f * (1 - f)));
+        } else if (w->fx == FX_LASER) {
+            Vector2 a = {w->a.x - icam.x, w->a.y - icam.y}, b = {w->b.x - icam.x, w->b.y - icam.y};
+            DrawLineEx(a, b, (w->r * 2) * (1 - f) + 1, cfade(w->col, 0.9f * (1 - f)));
+            DrawLineEx(a, b, w->r * (1 - f) + 1, cfade(WHITE, 1 - f));
+        }
+    }
+    gfx_overlay_end();
+}
+
 // ---------------------------------------------------------------- bosses
 static void boss_pick(Enemy *e, int n) {
     int last = e->iaux[1];
@@ -805,9 +1139,271 @@ static bool boss_move_to(Enemy *e, Vector2 tgt, float spd, float dt) {
     return vdist(p0, e->pos) < 0.05f;
 }
 
+static void beam_damage(Vector2 o, float ang, float L, float hw, int dmg) {
+    Vector2 b = Vector2Add(o, vpolar(ang, L));
+    if (!P.dead && seg_dist(P.pos, o, b) < hw) damage_player(dmg, EL_NONE);
+    for (int i = 0; i < MAX_ALLY; i++)
+        if (allies[i].on && seg_dist(allies[i].pos, o, b) < hw + 1) ally_hurt(i, dmg);
+}
+
+static void converge_fx(Enemy *e, float dt, Color c) {
+    if (fmodf(e->t, 0.05f) >= dt) return;
+    Vector2 p = Vector2Add(e->pos, vpolar(frange(0, 6.28f), frange(30, 46)));
+    part_add(PA_DOT, p, (Vector2){(e->pos.x - p.x) * 2.4f, (e->pos.y - 8 - p.y) * 2.4f}, 0.4f, 2, c);
+}
+
+static void bone_wall(Enemy *e, bool fromTop, bool vertical) {
+    Room *r = &rooms[e->room];
+    int n = vertical ? r->w : r->h, gap = irange(1, n - 5);
+    for (int k = 0; k < n; k++) {
+        if (k >= gap && k < gap + 3) continue;
+        Vector2 p;
+        float ang;
+        if (vertical) { p = (Vector2){(r->x + k + 0.5f) * TILE, (fromTop ? r->y + 0.5f : r->y + r->h - 0.5f) * TILE}; ang = fromTop ? 1.5708f : -1.5708f; }
+        else { p = (Vector2){(fromTop ? r->x + 0.5f : r->x + r->w - 0.5f) * TILE, (r->y + k + 0.5f) * TILE}; ang = fromTop ? 0 : 3.14159f; }
+        Bullet *b = bullet_add(true, PJ_BONE, p, ang, 72, 1, rgba(240, 230, 210, 255));
+        if (b) b->life = b->maxLife = 6;
+    }
+}
+
+#define AT(T) (e->t >= (T) && e->t - dt < (T))
+#define BOSS_END() do { e->state = 0; e->t = 0; e->iaux[2] = 0; } while (0)
+static void boss_special(Enemy *e, int st, float dt, bool p2, float rs, float a) {
+    const EnemyDef *d = &EDEF[e->type];
+    float pace = G.mode == MODE_DOOM ? G.doomPace : 1.f;
+    bool start = e->t <= dt;
+    contact_damage(e);
+    switch (d->atk * 10 + st) {
+    case 4: { // Thornmaw - Root Eruption
+        if (start) {
+            int lines = p2 ? 5 : 3;
+            for (int l = 0; l < lines; l++) {
+                float ang = a + (l - (lines - 1) * 0.5f) * 0.42f, L = ray_wall(e->pos, ang, 280) - 10;
+                for (int i = 0; 34 + i * 24 < L; i++)
+                    warn_circle(e, Vector2Add(e->pos, vpolar(ang, 34 + i * 24)), 12, (0.7f + i * 0.07f) / pace, FX_SPIKES, 2, EL_NONE, rgba(140, 220, 90, 255));
+            }
+            e->swingT = 0.3f;
+            shake_add(2);
+            sfx_at(S_spawn, e->pos, 0.6f, 0.6f);
+        }
+        if (e->t > 1.9f) BOSS_END();
+    } break;
+    case 5: { // Thornmaw - Thorn Bloom
+        if (e->t < 0.6f) converge_fx(e, dt, rgba(255, 120, 210, 255));
+        if (AT(0.25f)) {
+            warn_circle(e, aimTgt, 24, 0.8f / pace, FX_SNARE, 1, EL_NONE, rgba(110, 200, 80, 255));
+            for (int k = 0; k < 2; k++) warn_circle(e, (Vector2){aimTgt.x + frange(-70, 70), aimTgt.y + frange(-70, 70)}, 24, 0.9f / pace, FX_SNARE, 1, EL_NONE, rgba(110, 200, 80, 255));
+        }
+        if ((AT(0.6f) || AT(0.95f) || AT(1.3f)) && e->burstLeft < 3) {
+            bring(e, 20, e->burstLeft * 0.157f, 90, PJ_ORB);
+            e->burstLeft++;
+            e->swingT = 0.2f;
+            sfx_at(S_magic2, e->pos, 0.5f, 0.8f);
+        }
+        if (e->t > 2.0f) BOSS_END();
+    } break;
+    case 14: { // Yeti - Icicle Rain
+        if (start) { e->swingT = 0.3f; shake_add(3); sfx_at(S_freeze, e->pos, 0.6f, 0.6f); }
+        if (e->t < 1.3f && e->t > e->aux[3]) {
+            e->aux[3] = e->t + 0.09f / rs;
+            Vector2 c = e->burstLeft % 4 == 0 ? aimTgt : (Vector2){aimTgt.x + frange(-100, 100), aimTgt.y + frange(-100, 100)};
+            warn_circle(e, c, 13, 0.85f / pace, FX_ICICLE, 2, EL_ICE, rgba(160, 230, 255, 255));
+            e->burstLeft++;
+        }
+        if (e->t > 2.4f) BOSS_END();
+    } break;
+    case 15: { // Yeti - Frost Breath
+        if (start) {
+            e->aux[1] = a;
+            for (int k = -1; k <= 1; k++) {
+                float ang = a + k * 0.55f;
+                warn_line(e, e->pos, Vector2Add(e->pos, vpolar(ang, ray_wall(e->pos, ang, 220))), 3, 0.45f / pace, FX_NONE, 0, 0, rgba(170, 230, 255, 255));
+            }
+        }
+        if (e->t < 0.45f) converge_fx(e, dt, rgba(220, 245, 255, 255));
+        if (e->t > 0.45f && e->t < 1.85f) {
+            e->aux[3] -= dt;
+            if (e->aux[3] <= 0) {
+                e->aux[3] = 0.03f;
+                e->aux[1] += remainderf(angle_to(e->pos, aimTgt) - e->aux[1], 6.2832f) * 0.04f;
+                bshoot(e, e->aux[1] + sinf((e->t - 0.45f) * 4.2f) * 0.55f + frange(-0.05f, 0.05f), 150, PJ_ICE);
+            }
+            if (fmodf(e->t, 0.2f) < dt) sfx_at(S_freeze, e->pos, 0.25f, 1.4f);
+        }
+        if (e->t > 2.2f) BOSS_END();
+    } break;
+    case 24: { // Bone Tyrant - Grave Spikes
+        if (start) {
+            for (int ring = 0; ring < 3; ring++) {
+                float R = 46 + ring * 40;
+                int n = (int)(R * 6.2832f / 26), gap = rand() % n;
+                for (int k = 0; k < n; k++) {
+                    int dk = abs(k - gap);
+                    if (dk > n / 2) dk = n - dk;
+                    if (dk <= 1) continue;
+                    warn_circle(e, Vector2Add(e->pos, vpolar(k * 6.2832f / n, R)), 12, (0.6f + ring * 0.3f) / pace, FX_SPIKES, 2, EL_NONE, rgba(235, 225, 200, 255));
+                }
+            }
+            e->swingT = 0.3f;
+            sfx_at(S_magic2, e->pos, 0.6f, 0.5f);
+        }
+        if (e->t > 1.9f) BOSS_END();
+    } break;
+    case 25: { // Bone Tyrant - Death March
+        if (AT(0.2f)) { e->iaux[2] = rand() % 2; bone_wall(e, true, e->iaux[2]); sfx_at(S_magic, e->pos, 0.5f, 0.5f); }
+        if (AT(1.5f)) { bone_wall(e, false, e->iaux[2]); sfx_at(S_magic, e->pos, 0.5f, 0.5f); }
+        if (e->t > 0.4f && e->t > e->aux[3] && e->burstLeft < 4) {
+            for (int k = -1; k <= 1; k++) bshoot(e, angle_to(e->pos, aimTgt) + k * 0.25f, 120, PJ_SKULL);
+            e->burstLeft++;
+            e->aux[3] = e->t + 0.6f / rs;
+        }
+        if (e->t > 3.2f) BOSS_END();
+    } break;
+    case 34: { // Dune Pharaoh - Wrath of Ra
+        if (start) {
+            e->aux[1] = a;
+            e->iaux[2] = 1;
+            warn_line(e, e->pos, Vector2Add(e->pos, vpolar(a, ray_wall(e->pos, a, 400))), 7, 0.8f / pace, FX_NONE, 0, 0, rgba(255, 220, 110, 255));
+            sfx_at(S_magic, e->pos, 0.6f, 0.5f);
+        }
+        if (e->t < 0.8f) converge_fx(e, dt, rgba(255, 230, 140, 255));
+        if (e->t > 0.8f && e->t < 2.6f) {
+            e->iaux[2] = 2;
+            float mx = 0.6f * rs * dt;
+            e->aux[1] += clampf(remainderf(angle_to(e->pos, aimTgt) - e->aux[1], 6.2832f), -mx, mx);
+            beam_damage(e->pos, e->aux[1], ray_wall(e->pos, e->aux[1], 400), 7, 2);
+            if (fmodf(e->t, 0.25f) < dt) sfx_at(S_beam, e->pos, 0.35f, 0.8f);
+        }
+        if (e->t > 2.6f) BOSS_END();
+    } break;
+    case 35: { // Dune Pharaoh - Quicksand
+        if (start) {
+            warn_circle(e, aimTgt, 30, 0.9f / pace, FX_SAND, 1, EL_NONE, rgba(230, 190, 110, 255));
+            for (int k = 0; k < 2; k++) warn_circle(e, (Vector2){aimTgt.x + frange(-80, 80), aimTgt.y + frange(-80, 80)}, 30, 1.0f / pace, FX_SAND, 1, EL_NONE, rgba(230, 190, 110, 255));
+            if (count_type(18, e->room) < 4)
+                for (int k = 0; k < 2; k++) summon_circle(e, 18, room_spot(e, 40), rgba(230, 200, 120, 255));
+            sfx_at(S_magic2, e->pos, 0.6f, 0.6f);
+        }
+        if (e->t > 1.0f && e->t > e->aux[3] && e->burstLeft < 3) {
+            bshoot(e, angle_to(e->pos, aimTgt), 140, PJ_HEAVY);
+            e->burstLeft++;
+            e->aux[3] = e->t + 0.25f;
+        }
+        if (e->t > 2.0f) BOSS_END();
+    } break;
+    case 44: { // Bog Queen - Geyser Line
+        if (start) {
+            int lines = p2 ? 3 : 1;
+            for (int l = 0; l < lines; l++) {
+                float ang = a + (l - (lines - 1) * 0.5f) * 0.5f, L = ray_wall(e->pos, ang, 260) - 8;
+                for (int i = 0; 30 + i * 28 < L; i++)
+                    warn_circle(e, Vector2Add(e->pos, vpolar(ang, 30 + i * 28)), 15, (0.5f + i * 0.12f) / pace, FX_GEYSER, 2, EL_POISON, rgba(150, 240, 90, 255));
+            }
+            e->swingT = 0.3f;
+            sfx_at(S_pop, e->pos, 0.7f, 0.5f);
+        }
+        if (e->t > 2.0f) BOSS_END();
+    } break;
+    case 45: { // Bog Queen - Bubble Barrage
+        if (e->t > e->aux[3] && e->burstLeft < 6) {
+            Bullet *b = bullet_add(true, PJ_GLOB, e->pos, angle_to(e->pos, aimTgt) + frange(-0.9f, 0.9f), frange(40, 60), 2, rgba(170, 240, 90, 255));
+            if (b) { b->flags = WF_BIG | WF_SPLIT; b->r = 7; b->life = b->maxLife = frange(1.8f, 2.6f); b->elem = EL_POISON; }
+            e->burstLeft++;
+            e->aux[3] = e->t + 0.18f;
+            sfx_at(S_pop, e->pos, 0.4f, 0.6f);
+        }
+        if (e->t > 2.4f) BOSS_END();
+    } break;
+    case 54: { // Magma Colossus - Lava Fissures
+        if (start) {
+            int n = p2 ? 8 : 6;
+            float off = frange(0, 6.28f);
+            for (int k = 0; k < n; k++) {
+                float ang = off + k * 6.2832f / n, L = ray_wall(e->pos, ang, 300) - 6;
+                if (L > 40) warn_line(e, Vector2Add(e->pos, vpolar(ang, 20)), Vector2Add(e->pos, vpolar(ang, L)), 8, 0.9f / pace, FX_LAVA, 2, EL_FIRE, rgba(255, 120, 40, 255));
+            }
+            e->swingT = 0.3f;
+            shake_add(3);
+            sfx_at(S_thud, e->pos, 0.8f, 0.5f);
+        }
+        if (e->t > 1.8f) BOSS_END();
+    } break;
+    case 55: { // Magma Colossus - Volcanic Core
+        if (e->t < 0.5f) converge_fx(e, dt, rgba(255, 170, 60, 255));
+        if (AT(0.5f) || AT(1.1f) || AT(1.7f)) {
+            bring(e, 18, frand(), 85, PJ_FIRE);
+            for (int k = 0; k < 3; k++) zone_add(5, (Vector2){aimTgt.x + frange(-60, 60), aimTgt.y + frange(-60, 60)}, 22, 1.0f, true);
+            e->swingT = 0.25f;
+            shake_add(3);
+            sfx_at(S_exp_m, e->pos, 0.6f, 0.6f);
+        }
+        if (e->t > 2.4f) BOSS_END();
+    } break;
+    case 64: { // Grand Warden - Judgment Slams
+        if (e->t > e->aux[3] && e->burstLeft < 3) {
+            float ang = angle_to(e->pos, aimTgt), reach = clampf(vdist(e->pos, aimTgt) + 30, 70, 170);
+            float L = fminf(reach, ray_wall(e->pos, ang, reach + 4) - 4);
+            warn_line(e, Vector2Add(e->pos, vpolar(ang, 8)), Vector2Add(e->pos, vpolar(ang, L)), 20, 0.55f / pace, FX_SLAM, 3, EL_NONE, rgba(200, 215, 240, 255));
+            e->aux[1] = ang;
+            e->aux[2] = e->t + 0.55f;
+            e->burstLeft++;
+            e->aux[3] = e->t + 0.75f / rs;
+            sfx_at(S_swing, e->pos, 0.5f, 0.5f);
+        }
+        if (e->aux[2] > 0 && e->t >= e->aux[2]) {
+            e->aux[2] = 0;
+            e->swingT = 0.25f;
+            emove(e, vpolar(e->aux[1], 14), 1.f);
+        }
+        if (e->burstLeft >= 3 && e->aux[2] == 0 && e->t > e->aux[3] - 0.2f) BOSS_END();
+    } break;
+    case 65: { // Grand Warden - Iron Rain
+        if (AT(0.1f) || AT(1.0f)) {
+            bool w2 = e->t > 0.5f;
+            float R = w2 ? 92 : 50, off = frange(0, 6.28f);
+            int n = w2 ? 12 : 8;
+            if (!w2) warn_circle(e, aimTgt, 12, 0.8f / pace, FX_SWORD, 2, EL_NONE, rgba(200, 215, 240, 255));
+            for (int k = 0; k < n; k++) warn_circle(e, Vector2Add(aimTgt, vpolar(off + k * 6.2832f / n, R)), 12, (0.8f + k * 0.02f) / pace, FX_SWORD, 2, EL_NONE, rgba(200, 215, 240, 255));
+            e->swingT = 0.25f;
+            sfx_at(S_swing_heavy, e->pos, 0.5f, 0.6f);
+        }
+        if (e->t > 2.4f) BOSS_END();
+    } break;
+    case 74: { // Overseer X - Orbital Strike
+        if (e->t > e->aux[3] && e->burstLeft < (p2 ? 5 : 4)) {
+            Vector2 c = aimTgt;
+            if (aimSees && e->tally < 0) c = (Vector2){P.pos.x + P.vel.x * 0.35f, P.pos.y + P.vel.y * 0.35f};
+            warn_circle(e, c, 24, 0.85f / pace, FX_ORBITAL, 3, EL_NONE, rgba(255, 70, 60, 255));
+            e->burstLeft++;
+            e->aux[3] = e->t + 0.45f / rs;
+            sfx_at(S_blip, c, 0.5f, 0.6f);
+        }
+        if (e->t > 2.6f) BOSS_END();
+    } break;
+    case 75: { // Overseer X - Laser Grid
+        if (AT(0.1f) || AT(1.5f)) {
+            Room *r = &rooms[e->room];
+            float x0 = (r->x + 0.5f) * TILE, x1 = (r->x + r->w - 0.5f) * TILE, y0 = (r->y + 0.5f) * TILE, y1 = (r->y + r->h - 0.5f) * TILE;
+            for (int k = 0; k < 3; k++) {
+                float y = y0 + (y1 - y0) * (k + 0.5f + frange(-0.2f, 0.2f)) / 3;
+                warn_line(e, (Vector2){x0, y}, (Vector2){x1, y}, 5, 1.0f / pace, FX_LASER, 2, EL_NONE, rgba(255, 70, 60, 255));
+            }
+            for (int k = 0; k < 4; k++) {
+                float x = x0 + (x1 - x0) * (k + 0.5f + frange(-0.2f, 0.2f)) / 4;
+                warn_line(e, (Vector2){x, y0}, (Vector2){x, y1}, 5, 1.0f / pace, FX_LASER, 2, EL_NONE, rgba(255, 70, 60, 255));
+            }
+            sfx_at(S_alarm, e->pos, 0.4f, 1.4f);
+        }
+        if (e->t > 3.0f) BOSS_END();
+    } break;
+    default: BOSS_END(); break;
+    }
+}
+
 static void boss_update(Enemy *e, float dt) {
     const EnemyDef *d = &EDEF[e->type];
     int kind = d->atk;
+    float pace = G.mode == MODE_DOOM ? G.doomPace : 1.f;
     bool p2 = e->hp < e->hpMax * 0.5f;
     float rs = p2 ? 1.35f : 1.f;
     float a = angle_to(e->pos, aimTgt);
@@ -817,6 +1413,7 @@ static void boss_update(Enemy *e, float dt) {
         sfx(S_alarm, 0.4f, 1.2f);
         ui_banner(d->name, "is enraged!");
         bullets_clear(true);
+        warns_clear();
         energy_refill_drop(e->pos, true);
         part_burst(e->pos, 36, 200, 0.7f, 2, rgba(110, 190, 255, 255), PA_SPARK);
         part_add(PA_RING, e->pos, (Vector2){0, 0}, 0.5f, 80, rgba(140, 210, 255, 255));
@@ -826,12 +1423,13 @@ static void boss_update(Enemy *e, float dt) {
     if (e->state == 0) {
         e->t += dt;
         if (kind != 0) emove(e, vpolar(a, d->speed * 0.5f), dt);
-        if (e->t > (p2 ? 0.7f : 1.1f)) boss_pick(e, 4);
+        if (e->t > (p2 ? 0.7f : 1.1f)) boss_pick(e, p2 ? 6 : 5);
         contact_damage(e);
         return;
     }
     e->t += dt;
     int st = e->state - 10;
+    if (st >= 4) { boss_special(e, st, dt, p2, rs, a); return; }
     switch (kind) {
     case 0: // Thornmaw
         if (st == 0) {
@@ -863,8 +1461,8 @@ static void boss_update(Enemy *e, float dt) {
             }
             if (e->t > 2.0f) e->state = 0, e->t = 0;
         } else {
-            if (e->t < dt * 1.5f) {
-                for (int k = 0; k < (p2 ? 3 : 2); k++) spawn_minion(E_THORNLING, room_spot(e, 40), e->room);
+            if (e->t <= dt) {
+                for (int k = 0; k < (p2 ? 3 : 2); k++) summon_circle(e, E_THORNLING, room_spot(e, 40), rgba(140, 220, 90, 255));
                 sfx_at(S_spawn, e->pos, 0.6f, 0.7f);
             }
             if (e->t > 0.4f && e->t - dt <= 0.4f) for (int k = -2; k <= 2; k++) bshoot(e, a + k * 0.18f, 120, PJ_HEAVY);
@@ -876,8 +1474,13 @@ static void boss_update(Enemy *e, float dt) {
             int reps = p2 ? 4 : 3;
             if (e->iaux[2] == 0) { e->iaux[2] = 1; e->aux[2] = a; e->aux[1] = 0; e->burstLeft = 0; }
             if (e->iaux[2] == 1) {
+                if (e->aux[1] == 0) {
+                    e->aux[2] = angle_to(e->pos, aimTgt);
+                    Vector2 o = {e->pos.x, e->pos.y - 8};
+                    float L = fminf(ray_wall(o, e->aux[2], 460), 324 * rs);
+                    warn_line(e, o, Vector2Add(o, vpolar(e->aux[2], L)), 18, 0.55f / rs / pace, FX_NONE, 0, 0, rgba(160, 230, 255, 255));
+                }
                 e->aux[1] += dt;
-                e->aux[2] = angle_to(e->pos, aimTgt);
                 if (fmodf(e->aux[1], 0.1f) < dt) part_add(PA_SMOKE, (Vector2){e->pos.x, e->pos.y + 6}, (Vector2){frange(-20, 20), -10}, 0.4f, 4, rgba(230, 240, 255, 180));
                 if (e->aux[1] > 0.55f / rs) { e->iaux[2] = 2; e->aux[1] = 0; sfx_at(S_dodge, e->pos, 0.6f, 0.5f); }
             } else if (e->iaux[2] == 2) {
@@ -900,7 +1503,12 @@ static void boss_update(Enemy *e, float dt) {
                 e->t = 0;
             }
         } else if (st == 1) {
-            if (e->t < dt * 1.5f) { e->tgt = aimTgt; e->aux[4] = e->pos.x; e->aux[5] = e->pos.y; }
+            if (e->t <= dt) {
+                e->tgt = aimTgt;
+                e->aux[4] = e->pos.x;
+                e->aux[5] = e->pos.y;
+                warn_circle(e, e->tgt, 30, 0.9f / pace, FX_NONE, 0, 0, rgba(160, 230, 255, 255));
+            }
             float T = 0.9f;
             if (e->t < T) {
                 float k = e->t / T;
@@ -941,21 +1549,27 @@ static void boss_update(Enemy *e, float dt) {
             }
             if (e->t > 3.0f) e->state = 0, e->t = 0;
         } else if (st == 1) {
-            if (e->t < dt * 1.5f) {
-                for (int k = 0; k < (p2 ? 5 : 3); k++) spawn_minion(E_SKELMIN, room_spot(e, 40), e->room);
-                sfx_at(S_spawn, e->pos, 0.7f, 0.6f);
+            if (e->t <= dt) {
+                for (int k = 0; k < (p2 ? 5 : 3); k++) summon_circle(e, E_SKELMIN, room_spot(e, 40), rgba(170, 110, 230, 255));
+                sfx_at(S_magic2, e->pos, 0.6f, 0.5f);
                 part_burst(e->pos, 30, 90, 0.7f, 2, rgba(240, 230, 210, 255), PA_DOT);
             }
             if (e->t > 1.0f) e->state = 0, e->t = 0;
         } else if (st == 2) {
-            if (e->t < dt * 1.5f) part_burst(e->pos, 20, 60, 0.4f, 3, rgba(120, 80, 160, 255), PA_DOT);
-            if (e->t > 0.35f && e->t - dt <= 0.35f) {
+            if (e->t <= dt) {
+                part_burst(e->pos, 20, 60, 0.4f, 3, rgba(120, 80, 160, 255), PA_DOT);
+                e->tgt = e->pos;
                 float ang = frange(0, 6.28f);
                 for (int k = 0; k < 16; k++) {
                     Vector2 np = {aimTgt.x + cosf(ang) * 80, aimTgt.y + sinf(ang) * 80};
-                    if (in_room(e->room, np, 24) && !solid_at(np.x, np.y)) { e->pos = np; break; }
+                    if (in_room(e->room, np, 24) && !solid_at(np.x, np.y)) { e->tgt = np; break; }
                     ang += 0.4f;
                 }
+                Warn *tw = warn_circle(e, e->tgt, 16, 0.35f / pace, FX_NONE, 0, 0, rgba(170, 110, 230, 255));
+                if (tw) tw->danger = false;
+            }
+            if (e->t > 0.35f && e->t - dt <= 0.35f) {
+                e->pos = e->tgt;
                 sfx_at(S_teleport, e->pos, 0.6f, 0.8f);
             }
             if (e->t > 0.6f && e->burstLeft < 3 && e->t > e->aux[3]) {
@@ -966,7 +1580,7 @@ static void boss_update(Enemy *e, float dt) {
             }
             if (e->t > 2.0f) e->state = 0, e->t = 0;
         } else {
-            if (e->t < dt * 1.5f) {
+            if (e->t <= dt) {
                 for (int k = 0; k < (p2 ? 8 : 6); k++) {
                     Bullet *b = bullet_add(true, PJ_SKULL, e->pos, k * 6.2832f / (p2 ? 8 : 6), 60, 1, rgba(160, 255, 120, 255));
                     if (b) { b->flags = WF_HOMING; b->homing = 1.6f; b->life = b->maxLife = 4.5f; b->r = 4; }
@@ -994,7 +1608,7 @@ static void boss_update(Enemy *e, float dt) {
             }
             if (e->t > 4.2f) e->state = 0, e->t = 0;
         } else if (st == 1) {
-            if (e->t < dt * 1.5f) {
+            if (e->t <= dt) {
                 for (int k = 0; k < (p2 ? 16 : 12); k++) {
                     Bullet *b = bullet_add(true, PJ_ORB, e->pos, frange(0, 6.28f), frange(70, 110), 1, rgba(80, 230, 255, 255));
                     if (b) { b->flags = WF_HOMING; b->homing = 1.1f; b->life = b->maxLife = 4; b->r = 3; }
@@ -1003,8 +1617,13 @@ static void boss_update(Enemy *e, float dt) {
             }
             if (e->t > 1.4f) e->state = 0, e->t = 0;
         } else if (st == 2) {
+            if (e->t <= dt) {
+                e->tgt = room_spot(e, 40);
+                Warn *tw = warn_circle(e, e->tgt, 16, 0.3f / pace, FX_NONE, 0, 0, rgba(255, 210, 120, 255));
+                if (tw) tw->danger = false;
+            }
             if (e->t > 0.3f && e->t - dt <= 0.3f) {
-                e->pos = room_spot(e, 40);
+                e->pos = e->tgt;
                 part_burst(e->pos, 20, 70, 0.5f, 2, rgba(255, 210, 120, 255), PA_DOT);
                 sfx_at(S_teleport, e->pos, 0.6f, 0.8f);
             }
@@ -1012,8 +1631,8 @@ static void boss_update(Enemy *e, float dt) {
             if (e->t > 0.9f && e->t - dt <= 0.9f) bring(e, p2 ? 24 : 18, frand(), 70, PJ_ORB);
             if (e->t > 1.4f) e->state = 0, e->t = 0;
         } else {
-            if (e->t < dt * 1.5f && count_type(18, e->room) < 4) {
-                for (int k = 0; k < (p2 ? 3 : 2); k++) spawn_minion(18, room_spot(e, 40), e->room);
+            if (e->t <= dt && count_type(18, e->room) < 4) {
+                for (int k = 0; k < (p2 ? 3 : 2); k++) summon_circle(e, 18, room_spot(e, 40), rgba(230, 200, 120, 255));
                 sfx_at(S_spawn, e->pos, 0.7f, 0.6f);
             }
             if (e->t > 0.5f && e->t > e->aux[3] && e->burstLeft < 6) {
@@ -1026,7 +1645,12 @@ static void boss_update(Enemy *e, float dt) {
         break;
     case 4: // Bog Queen
         if (st == 0 || st == 3) {
-            if (e->t < dt * 1.5f) { e->tgt = aimTgt; e->aux[4] = e->pos.x; e->aux[5] = e->pos.y; }
+            if (e->t <= dt) {
+                e->tgt = aimTgt;
+                e->aux[4] = e->pos.x;
+                e->aux[5] = e->pos.y;
+                warn_circle(e, e->tgt, 32, 1.0f / rs / pace, FX_NONE, 0, 0, rgba(150, 240, 90, 255));
+            }
             float T = 1.0f / rs;
             if (e->t < T) {
                 float k = e->t / T;
@@ -1052,6 +1676,7 @@ static void boss_update(Enemy *e, float dt) {
                     b->maxLife = b->life = 1.1f;
                     b->elem = EL_POISON;
                     b->r = 5;
+                    warn_circle(e, b->tgt, 16, 1.1f, FX_NONE, 0, 0, rgba(150, 240, 90, 255));
                 }
                 e->burstLeft++;
                 e->aux[3] = e->t + 0.25f;
@@ -1059,7 +1684,7 @@ static void boss_update(Enemy *e, float dt) {
             }
             if (e->t > 2.2f) e->state = 0, e->t = 0;
         } else {
-            if (e->t < dt * 1.5f && count_type(25, e->room) < 4) {
+            if (e->t <= dt && count_type(25, e->room) < 4) {
                 for (int k = 0; k < 3; k++) spawn_minion(25, e->pos, e->room);
                 sfx_at(S_spawn, e->pos, 0.7f, 0.6f);
             }
@@ -1112,8 +1737,13 @@ static void boss_update(Enemy *e, float dt) {
             int reps = p2 ? 4 : 3;
             if (e->iaux[2] == 0) { e->iaux[2] = 1; e->aux[1] = 0; e->burstLeft = 0; }
             if (e->iaux[2] == 1) {
+                if (e->aux[1] == 0) {
+                    e->aux[2] = angle_to(e->pos, aimTgt);
+                    Vector2 o = {e->pos.x, e->pos.y - 8};
+                    float L = fminf(ray_wall(o, e->aux[2], 120), 96);
+                    warn_line(e, o, Vector2Add(o, vpolar(e->aux[2], L)), 18, 0.4f / rs / pace, FX_NONE, 0, 0, rgba(200, 215, 240, 255));
+                }
                 e->aux[1] += dt;
-                e->aux[2] = angle_to(e->pos, aimTgt);
                 if (e->aux[1] > 0.4f / rs) { e->iaux[2] = 2; e->aux[1] = 0; sfx_at(S_swing2, e->pos, 0.7f, 0.6f); }
             } else if (e->iaux[2] == 2) {
                 e->aux[1] += dt;
@@ -1147,8 +1777,8 @@ static void boss_update(Enemy *e, float dt) {
             boss_move_to(e, TP, 30, dt);
             if (e->t > 2.6f) e->state = 0, e->t = 0;
         } else {
-            if (e->t < dt * 1.5f) {
-                if (p2 && count_type(33, e->room) < 2) for (int k = 0; k < 2; k++) spawn_minion(33, room_spot(e, 40), e->room);
+            if (e->t <= dt) {
+                if (p2 && count_type(33, e->room) < 2) for (int k = 0; k < 2; k++) summon_circle(e, 33, room_spot(e, 40), rgba(200, 215, 240, 255));
                 else bring(e, 20, frand(), 80, PJ_HEAVY);
                 sfx_at(S_spawn, e->pos, 0.6f, 0.6f);
             }
@@ -1158,7 +1788,7 @@ static void boss_update(Enemy *e, float dt) {
     case 7: // Overseer X
         if (st == 0) {
             // twin sweeping lasers: aux1 angle; telegraph 0.8s
-            if (e->t < dt * 1.5f) { e->aux[1] = a - 1.6f; e->aux[2] = (rand() % 2) ? 1 : -1; if (e->aux[2] < 0) e->aux[1] = a + 1.6f; }
+            if (e->t <= dt) { e->aux[1] = a - 1.6f; e->aux[2] = (rand() % 2) ? 1 : -1; if (e->aux[2] < 0) e->aux[1] = a + 1.6f; }
             if (e->t > 0.8f) e->aux[1] += e->aux[2] * dt * 1.15f * rs;
             e->iaux[3] = e->t > 0.8f ? 2 : 1;
             if (e->t > 0.8f && fmodf(e->t, 0.25f) < dt) sfx_at(S_beam, e->pos, 0.35f, 0.6f);
@@ -1203,7 +1833,7 @@ static void boss_update(Enemy *e, float dt) {
             }
             if (e->t > 4.2f) e->state = 0, e->t = 0;
         } else {
-            if (e->t < dt * 1.5f && count_type(38, e->room) < 3) {
+            if (e->t <= dt && count_type(38, e->room) < 3) {
                 for (int k = 0; k < (p2 ? 3 : 2); k++) spawn_minion(38, e->pos, e->room);
                 sfx_at(S_spawn, e->pos, 0.6f, 1.0f);
             }
@@ -1415,18 +2045,37 @@ void enemy_draw(Enemy *e) {
         DrawLineV((Vector2){m.x - icam.x, m.y - icam.y}, (Vector2){b.x - icam.x, b.y - icam.y}, lc);
     }
     if (boss && d->atk == 7 && e->iaux[3]) {
+        gfx_overlay_begin();
         for (int k = 0; k < 2; k++) {
             float ang = e->aux[1] + k * 3.14159f;
             float L = ray_wall(e->pos, ang, 400);
             Vector2 a0 = {e->pos.x - icam.x, e->pos.y - icam.y - 8};
             Vector2 b = {e->pos.x + cosf(ang) * L - icam.x, e->pos.y + sinf(ang) * L - icam.y};
-            if (e->iaux[3] == 1) DrawLineV(a0, b, rgba(255, 60, 60, 140));
-            else {
+            if (e->iaux[3] == 1) {
+                bool bl = fmodf(gtime, 0.14f) < 0.07f;
+                DrawLineEx(a0, b, 12, rgba(255, 56, 44, bl ? 70 : 45));
+                DrawLineV(a0, b, rgba(255, 90, 70, 220));
+            } else {
+                DrawLineEx(a0, b, 9, rgba(255, 60, 60, 110));
                 DrawLineEx(a0, b, 5, rgba(255, 60, 60, 230));
                 DrawLineEx(a0, b, 2, rgba(255, 230, 230, 255));
                 glow_add(b.x + icam.x, b.y + icam.y, 10, rgba(255, 80, 60, 200));
             }
         }
+        gfx_overlay_end();
+    }
+    if (boss && d->atk == 3 && e->state == 14 && e->iaux[2] == 2) {
+        float L = ray_wall(e->pos, e->aux[1], 400);
+        Vector2 a0 = {e->pos.x - icam.x, e->pos.y - icam.y - 10};
+        Vector2 b = {e->pos.x + cosf(e->aux[1]) * L - icam.x, e->pos.y + sinf(e->aux[1]) * L - icam.y};
+        float fl = 0.8f + 0.2f * sinf(gtime * 40);
+        gfx_overlay_begin();
+        DrawLineEx(a0, b, 18 * fl, rgba(255, 200, 80, 90));
+        DrawLineEx(a0, b, 11 * fl, rgba(255, 175, 40, 220));
+        DrawLineEx(a0, b, 5 * fl, rgba(255, 250, 215, 255));
+        gfx_overlay_end();
+        glow_add(b.x + icam.x, b.y + icam.y, 14, rgba(255, 210, 90, 220));
+        light_add(e->pos.x, e->pos.y, 110, rgba(255, 210, 120, 255));
     }
     if (boss && d->atk == 0 && e->state == 12 && e->t < 0.9f) {
         for (int k = -1; k <= 1; k++) {
@@ -1576,7 +2225,7 @@ void zones_update(float dt) {
             if (tick && vdist(P.pos, z->pos) < z->r) {
                 if (z->kind == 0) { if (!buff_has(B_ANTIDOTE)) P.poisonT = fmaxf(P.poisonT, 2.0f); }
                 else if (z->kind == 1) { if (!buff_has(B_FIREPROOF)) damage_player(1, EL_FIRE); }
-                else if (z->kind == 4) P.slowT = 1.f;
+                else if (z->kind == 4 || z->kind == 6) P.slowT = 1.f;
             }
             if (tick && z->kind == 1) allies_hurt_area(z->pos, z->r, 1);
         } else if (tick) {
@@ -1594,6 +2243,7 @@ void zones_update(float dt) {
 }
 
 void zones_draw(void) {
+    gfx_overlay_begin();
     for (int i = 0; i < MAX_ZONE; i++) {
         Zone *z = &zones[i];
         if (!z->on) continue;
@@ -1606,6 +2256,7 @@ void zones_draw(void) {
         case 2: c = rgba(90, 170, 60, 255); break;
         case 3: c = rgba(120, 255, 160, 255); break;
         case 4: c = rgba(150, 220, 255, 255); break;
+        case 6: c = rgba(230, 195, 120, 255); break;
         default: c = rgba(255, 60, 60, 255); break;
         }
         if (z->kind == 5) {
@@ -1629,4 +2280,5 @@ void zones_draw(void) {
             }
         }
     }
+    gfx_overlay_end();
 }

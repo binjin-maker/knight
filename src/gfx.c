@@ -1,4 +1,5 @@
 #include "game.h"
+#include "rlgl.h"
 
 #ifdef _WIN32
 #define KS_RSEC ".section .rdata,\"dr\"\n"
@@ -140,6 +141,13 @@ void light_add(float x, float y, float r, Color c) {
     if (nlight >= MAX_GLOW) return;
     lights[nlight++] = (GlowE){x, y, r, c};
 }
+
+void gfx_overlay_begin(void) {
+    rlSetBlendFactorsSeparate(RL_SRC_ALPHA, RL_ONE_MINUS_SRC_ALPHA, RL_ZERO, RL_ONE, RL_FUNC_ADD, RL_FUNC_ADD);
+    BeginBlendMode(BLEND_CUSTOM_SEPARATE);
+}
+
+void gfx_overlay_end(void) { EndBlendMode(); }
 
 void gfx_draw_glows(void) {
     BeginBlendMode(BLEND_ADDITIVE);

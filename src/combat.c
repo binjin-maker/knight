@@ -92,6 +92,7 @@ static void boss_death(Enemy *dead) {
         if (!any) break;
     }
     bullets_clear(true);
+    warns_clear();
     for (int k = 0; k < 6; k++) {
         Vector2 p = {e->pos.x + frange(-20, 20), e->pos.y + frange(-24, 8)};
         part_add(PA_FLASH, p, (Vector2){0, 0}, 0.4f + k * 0.08f, 16, rgba(255, 240, 200, 255));

@@ -104,6 +104,7 @@ void game_start_doom(void) {
     G.won = false;
     for (int a = 0; a < 3; a++) G.musShift[a] = rand() % 3;
     player_reset(SD.hero, false);
+    P.gold = 100;
     seed_level();
     world_gen_doom();
     G.state = ST_PLAY;
@@ -414,6 +415,7 @@ static void game_update(float dt) {
     enemies_update(dt);
     allies_update(dt);
     zones_update(dt);
+    warns_update(dt);
     bullets_update(dt);
     muzzles_update(dt);
     pickups_update(dt);
@@ -573,6 +575,7 @@ static void draw_world_scene(void) {
     world_draw();
     allies_draw();
     bullets_draw();
+    warns_draw_top();
     muzzles_draw();
     parts_draw(true);
     dnums_draw();
@@ -634,6 +637,91 @@ int main(void) {
             if (strstr(testMode, "dev")) G.devOpen = 1;
             if (getenv("KS_PXY")) { float dx = 0, dy = 0; sscanf(getenv("KS_PXY"), "%f,%f", &dx, &dy); P.pos.x += dx; P.pos.y += dy; update_camera(0, true); }
             if (strstr(testMode, "hero")) { for (int i = 0; i < MAX_PROP; i++) if (props[i].on && props[i].kind == PR_HERO && props[i].sub == 4) { P.pos = props[i].pos; P.pos.y += 12; } update_camera(0, true); }
+        }
+        else if (!strcmp(testMode, "bosstest")) {
+            int fails = 0;
+            float dt = 1.f / 60;
+            static const char *ATK[8][6] = {
+                {"Orb Spiral", "Heavy Rings", "Ice Stream", "Thornlings", "Root Eruption", "Thorn Bloom"},
+                {"Charge", "Leap Slam", "Snow Lobs", "Charge", "Icicle Rain", "Frost Breath"},
+                {"Bone Spiral", "Raise Dead", "Shadow Step", "Skull Swarm", "Grave Spikes", "Death March"},
+                {"Sand Walls", "Homing Orbs", "Mirage", "Mummies", "Wrath of Ra", "Quicksand"},
+                {"Belly Flop", "Acid Rain", "Slimes", "Belly Flop", "Geyser Line", "Bubble Barrage"},
+                {"Fire Rings", "Meteors", "Fire Trail", "Fireballs", "Lava Fissures", "Volcanic Core"},
+                {"Dashes", "Wave Fans", "Spiral Walk", "Guards", "Judgment Slams", "Iron Rain"},
+                {"Lasers", "Missiles", "Bullet Wall", "Drones", "Orbital Strike", "Laser Grid"},
+            };
+            for (int b = 0; b < NBIOME; b++) {
+                for (int st = 0; st < 6; st++) {
+                    float durMax = 0, durSum = 0;
+                    int hitSum = 0, warnMax = 0, bulMax = 0, runs = 4, leftover = 0, stuck = 0;
+                    for (int rep = 0; rep < runs; rep++) {
+                        game_start_doom();
+                        G.buffPick = false;
+                        G.devGod = 0;
+                        int ri = G.doomArena[0];
+                        rooms[ri].biome = b;
+                        Vector2 c = room_center(ri);
+                        P.pos = (Vector2){c.x, c.y + 70};
+                        for (int f = 0; f < 70; f++) world_update(dt);
+                        if (G.bossIdx < 0) { printf("bosstest %d: no boss FAIL\n", b); fails++; break; }
+                        Enemy *e = &en[G.bossIdx];
+                        if (st == 5) { e->hp = e->hpMax * 0.49f; enemies_update(dt); }
+                        for (int i = 0; i < MAX_EN; i++) if (en[i].on && &en[i] != e) { en[i].on = false; }
+                        bullets_clear(true);
+                        warns_clear();
+                        e->spawnT = 0;
+                        e->state = 10 + st; e->t = 0; e->burstLeft = 0; e->aux[3] = 0; e->iaux[2] = 0; e->aux[1] = 0;
+                        float ang = rep * 1.5708f + 0.4f, dist = rep % 2 ? 130 : 70;
+                        P.pos = (Vector2){e->pos.x + cosf(ang) * dist, e->pos.y + sinf(ang) * dist};
+                        if (!in_room(ri, P.pos, 20) || solid_at(P.pos.x, P.pos.y)) P.pos = (Vector2){c.x, c.y + 60};
+                        P.hp = P.hpMax = 99;
+                        P.armor = P.armorMax = 0;
+                        P.invT = 0;
+                        float done = -1;
+                        for (int f = 0; f < 60 * 12; f++) {
+                            int hp0 = P.hp;
+                            Vector2 keep = P.pos;
+                            enemies_update(dt);
+                            allies_update(dt);
+                            zones_update(dt);
+                            warns_update(dt);
+                            bullets_update(dt);
+                            P.pos = keep;
+                            if (P.hp < hp0) hitSum++;
+                            if (P.invT > 0) P.invT -= dt;
+                            int nw = warns_active(), nb = 0;
+                            for (int i = 0; i < MAX_BUL; i++) nb += bul[i].on && bul[i].enemy;
+                            if (nw > warnMax) warnMax = nw;
+                            if (nb > bulMax) bulMax = nb;
+                            if (getenv("KS_DBG") && atoi(getenv("KS_DBG")) == b * 10 + st && rep == 0 && f % 6 == 0) fprintf(stderr, "f%d st%d ia2 %d a1 %.2f bl %d pos %.0f,%.0f\n", f, e->state, e->iaux[2], e->aux[1], e->burstLeft, e->pos.x, e->pos.y);
+                            if (!e->on) break;
+                            if (e->state == 0) { done = f * dt; break; }
+                        }
+                        if (done < 0) { printf("bosstest %-14s st%d %-15s: did not finish FAIL\n", EDEF[e->type].name, st, ATK[b][st]); fails++; continue; }
+                        durSum += done;
+                        if (done > durMax) durMax = done;
+                        if (!in_room(ri, e->pos, 4) || solid_at(e->pos.x, e->pos.y)) stuck++;
+                        if (st >= 4) {
+                            e->state = 10 + st; e->t = 0; e->burstLeft = 0; e->aux[3] = 0; e->iaux[2] = 0; e->aux[1] = 0;
+                            for (int f = 0; f < 20; f++) { enemies_update(dt); warns_update(dt); }
+                            e->hp = 1;
+                            damage_enemy(e, 50, EL_NONE, false, (Vector2){0, 0}, 0);
+                            leftover += warns_active();
+                            for (int i = 0; i < MAX_EN; i++) leftover += en[i].on && en[i].room == ri;
+                        }
+                        game_over(false);
+                    }
+                    bool sig = st >= 4;
+                    bool bad = stuck > 0 || leftover > 0 || (sig && warnMax == 0 && bulMax == 0);
+                    if (bad) fails++;
+                    printf("bosstest %-14s st%d %-15s: avg %.2fs max %.2fs | warns %3d | bullets %3d | stand-still hits %2d/%d%s%s%s\n",
+                           EDEF[en[G.bossIdx >= 0 ? G.bossIdx : 0].type].name, st, ATK[b][st], durSum / runs, durMax, warnMax, bulMax, hitSum, runs,
+                           stuck ? " | STUCK" : "", leftover ? " | LEFTOVER" : "", bad ? " FAIL" : "");
+                }
+            }
+            printf("bosstest: %d failures\n", fails);
+            exit(0);
         }
         else if (!strcmp(testMode, "yetitest")) {
             int fails = 0;
@@ -765,6 +853,7 @@ int main(void) {
                     enemies_update(dt);
                     allies_update(dt);
                     zones_update(dt);
+                    warns_update(dt);
                     bullets_update(dt);
                     P.hp = P.hpMax;
                     float tsec = f * dt;
@@ -1141,6 +1230,19 @@ int main(void) {
                 world_gen_doom();
                 doom_restore();
             }
+            if (getenv("KS_BOSS")) {
+                int want = atoi(getenv("KS_BOSS")), k = want <= 1 ? 0 : want <= 4 ? 1 : 2;
+                for (unsigned sd = 1; sd < 400; sd++) {
+                    G.levelSeed = sd * 7919u;
+                    srand(G.levelSeed);
+                    G.doomRoom = k;
+                    world_gen_doom();
+                    if (rooms[G.doomArena[k]].biome == want) break;
+                }
+                doom_restore();
+                Vector2 c = room_center(G.doomArena[k]);
+                P.pos = (Vector2){c.x, c.y + 70};
+            }
             if (strstr(testMode, "open")) for (int i = 0; i < MAX_CHEST; i++) if (chests[i].on && chests[i].kind == CH_DOOM) chest_open(&chests[i]);
             if (strstr(testMode, "near")) { Vector2 c = room_center(G.doomArena[0]); P.pos = (Vector2){c.x, c.y + 70}; }
             if (strstr(testMode, "corr")) {
@@ -1203,6 +1305,23 @@ int main(void) {
             testFrame++;
             if (strstr(testMode, "clean")) { G.bannerT = 0; G.msgT = 0; }
             if (strstr(testMode, "enrage") && G.bossIdx >= 0 && en[G.bossIdx].phase == 0) en[G.bossIdx].hp = en[G.bossIdx].hpMax * 0.49f;
+            if (getenv("KS_ATK") && G.bossIdx >= 0 && en[G.bossIdx].on) {
+                static int atkPhase = 0;
+                Enemy *e = &en[G.bossIdx];
+                int st = atoi(getenv("KS_ATK"));
+                float at = getenv("KS_ATKT") ? (float)atof(getenv("KS_ATKT")) : 0.5f;
+                if (atkPhase == 0 && e->spawnT <= 0 && (st < 5 || e->phase == 1)) {
+                    e->state = 10 + st; e->t = 0; e->burstLeft = 0; e->aux[3] = 0; e->iaux[2] = 0; e->aux[1] = 0;
+                    atkPhase = 1;
+                } else if (atkPhase == 1 && e->state == 10 + st && e->t >= at) {
+                    if (testShot) TakeScreenshot(testShot);
+                    break;
+                } else if (atkPhase == 1 && e->state != 10 + st) {
+                    fprintf(stderr, "attack ended before %.2fs\n", at);
+                    if (testShot) TakeScreenshot(testShot);
+                    break;
+                }
+            }
             static bool hidDone = false;
             bool anyReady = false;
             for (int i = 0; i < MAX_EN; i++) if (en[i].on && en[i].room == G.curRoom && en[i].spawnT <= 0 && !(EDEF[en[i].type].flags & (EF_BOSS | EF_DUMMY))) anyReady = true;

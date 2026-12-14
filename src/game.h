@@ -10,7 +10,7 @@
 #include "assets_gen.h"
 #include "weapons_gen.h"
 
-#define GAME_VERSION "1.0.13"
+#define GAME_VERSION "1.0.14"
 #define TILE 16
 #define MAP_W 176
 #define MAP_H 176
@@ -325,6 +325,8 @@ void spr_ui_scaled(int id, float x, float y, float sc, Color tint);
 void glow_add(float x, float y, float r, Color c);
 void light_add(float x, float y, float r, Color c);
 void gfx_draw_glows(void);
+void gfx_overlay_begin(void);
+void gfx_overlay_end(void);
 void gfx_lighting(float ambient, Color amb);
 void part_add(int kind, Vector2 p, Vector2 v, float life, float size, Color c);
 void part_burst(Vector2 p, int n, float spd, float life, float size, Color c, int kind);
@@ -404,6 +406,11 @@ void allies_update(float dt);
 void allies_draw(void);
 void zones_update(float dt);
 void zones_draw(void);
+void warns_update(float dt);
+void warns_draw(void);
+void warns_draw_top(void);
+void warns_clear(void);
+int warns_active(void);
 void zone_add(int kind, Vector2 p, float r, float life, bool enemyOwned);
 int ally_add(int kind, Vector2 p, float life);
 void ally_hurt(int i, int dmg);

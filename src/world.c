@@ -456,6 +456,7 @@ static void clear_entities(void) {
     memset(dnum, 0, sizeof dnum);
     beams_clear();
     props_clear();
+    warns_clear();
 }
 
 static void populate_room(int i) {
@@ -1051,6 +1052,7 @@ void world_draw(void) {
     // pickups lie flat on the floor
     pickups_draw();
     zones_draw();
+    warns_draw();
     float lastY = -100000;
     for (int y = ty0; y <= ty1 + 1; y++) {
         float lim = y * TILE + 8.f;
