@@ -851,6 +851,7 @@ int main(void) {
                 doom_restore();
             }
             if (strstr(testMode, "open")) for (int i = 0; i < MAX_CHEST; i++) if (chests[i].on && chests[i].kind == CH_DOOM) chest_open(&chests[i]);
+            if (strstr(testMode, "near")) { Vector2 c = room_center(G.doomArena[0]); P.pos = (Vector2){c.x, c.y + 70}; }
             if (strstr(testMode, "corr")) {
                 int k = cl > 0 && cl < 3 ? cl : 1;
                 Vector2 a0 = room_center(G.doomArena[k - 1]), a1 = room_center(G.doomArena[k]);
@@ -899,6 +900,7 @@ int main(void) {
     while (!WindowShouldClose() && !quitReq) {
         if (testMode) {
             testFrame++;
+            if (strstr(testMode, "clean")) { G.bannerT = 0; G.msgT = 0; }
             static bool hidDone = false;
             bool anyReady = false;
             for (int i = 0; i < MAX_EN; i++) if (en[i].on && en[i].room == G.curRoom && en[i].spawnT <= 0 && !(EDEF[en[i].type].flags & (EF_BOSS | EF_DUMMY))) anyReady = true;
