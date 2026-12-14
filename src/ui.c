@@ -226,7 +226,15 @@ void ui_prompts(void) {
             return;
         }
         if (pr->kind == PR_CODEX) { text_csh("[E] Weapon Codex", sp.x, sp.y - 30, 10, UI_TXT); return; }
-        if (pr->kind == PR_PORTAL && G.state == ST_LOBBY) { text_csh("Step in to start a run", sp.x, sp.y - 30, 10, UI_TXT); return; }
+        if (pr->kind == PR_PORTAL && G.state == ST_LOBBY) {
+            if (runSaved) {
+                text_csh("Step in to start a NEW run", sp.x, sp.y - 41, 10, UI_TXT);
+                char b[128];
+                snprintf(b, sizeof b, "(abandons your saved run %.*s)", 3, runLabel);
+                text_csh(b, sp.x, sp.y - 30, 10, rgba(255, 150, 120, 255));
+            } else text_csh("Step in to start a run", sp.x, sp.y - 30, 10, UI_TXT);
+            return;
+        }
         if (pr->kind == PR_MERCHANT) { text_csh("Merchant", sp.x, sp.y - 30, 10, UI_DIM); return; }
     }
 }
@@ -353,29 +361,33 @@ void ui_title(float dt) {
     static int page = 0;
     static int setSel = 0;
     if (page == 0) {
-        const char *items[3] = {"PLAY", "SETTINGS", "QUIT"};
-        for (int i = 0; i < 3; i++) {
-            float y = VH * 0.74f + i * 14;
+        static const char *withRun[4] = {"CONTINUE", "PLAY", "SETTINGS", "QUIT"};
+        static const char *noRun[3] = {"PLAY", "SETTINGS", "QUIT"};
+        const char **items = runSaved ? withRun : noRun;
+        int n = runSaved ? 4 : 3;
+        if (sel >= n) sel = 0;
+        int act = -1;
+        for (int i = 0; i < n; i++) {
+            float y = (runSaved ? VH * 0.69f : VH * 0.74f) + i * 14 + (runSaved && i > 0 ? 9 : 0);
             int w = text_w(items[i], 10);
             bool hv = hover(VW / 2.f - w / 2 - 8, y - 2, w + 16, 12);
             if (hv) sel = i;
             Color c = i == sel ? UI_GOLD : UI_TXT;
             if (i == sel) text_csh(">", VW / 2.f - w / 2 - 8, y, 10, c);
             text_csh(items[i], VW / 2.f, y, 10, c);
-            if (hv && IsMouseButtonPressed(MOUSE_BUTTON_LEFT)) {
-                sfx(S_menu_sel, 0.6f, 1.f);
-                if (i == 0) { G.fadeDir = 1; G.fadeAction = 3; }
-                if (i == 1) { page = 1; setSel = 0; }
-                if (i == 2) { G.fadeAction = 99; }
-            }
+            if (runSaved && i == 0) text_csh(runLabel, VW / 2.f, y + 11, 10, rgba(140, 210, 255, 220));
+            if (hv && IsMouseButtonPressed(MOUSE_BUTTON_LEFT)) act = i;
         }
-        if (IsKeyPressed(KEY_UP) || IsKeyPressed(KEY_W)) { sel = (sel + 2) % 3; sfx(S_menu_move, 0.5f, 1.f); }
-        if (IsKeyPressed(KEY_DOWN) || IsKeyPressed(KEY_S)) { sel = (sel + 1) % 3; sfx(S_menu_move, 0.5f, 1.f); }
-        if (IsKeyPressed(KEY_ENTER) || IsKeyPressed(KEY_SPACE)) {
+        if (IsKeyPressed(KEY_UP) || IsKeyPressed(KEY_W)) { sel = (sel + n - 1) % n; sfx(S_menu_move, 0.5f, 1.f); }
+        if (IsKeyPressed(KEY_DOWN) || IsKeyPressed(KEY_S)) { sel = (sel + 1) % n; sfx(S_menu_move, 0.5f, 1.f); }
+        if (IsKeyPressed(KEY_ENTER) || IsKeyPressed(KEY_SPACE)) act = sel;
+        if (act >= 0 && G.fadeDir == 0) {
             sfx(S_menu_sel, 0.6f, 1.f);
-            if (sel == 0) { G.fadeDir = 1; G.fadeAction = 3; }
-            if (sel == 1) { page = 1; setSel = 0; }
-            if (sel == 2) G.fadeAction = 99;
+            int a = runSaved ? act : act + 1;
+            if (a == 0) { G.fadeDir = 1; G.fadeAction = 5; }
+            if (a == 1) { G.fadeDir = 1; G.fadeAction = 3; }
+            if (a == 2) { page = 1; setSel = 0; }
+            if (a == 3) G.fadeAction = 99;
         }
     } else {
         float x = VW / 2.f - 100, y = VH * 0.66f;
@@ -403,9 +415,9 @@ void ui_pause(void) {
     DrawRectangle(0, 0, VW, VH, rgba(8, 4, 14, 170));
     float w = 220, x = VW / 2.f - w / 2;
     if (page == 0) {
-        const char *items[4] = {"RESUME", "SETTINGS", G.state == ST_LOBBY ? "TITLE SCREEN" : "ABANDON RUN", "QUIT GAME"};
+        const char *items[4] = {"RESUME", "SETTINGS", G.state == ST_LOBBY ? "TITLE SCREEN" : "ABANDON RUN", G.state == ST_PLAY ? "SAVE & QUIT" : "QUIT GAME"};
         float y = VH / 2.f - 50;
-        panel(x, y - 26, w, G.state == ST_PLAY ? 112 : 100, UI_BG, UI_BD);
+        panel(x, y - 26, w, G.state == ST_PLAY ? 124 : 100, UI_BG, UI_BD);
         text_csh("PAUSED", VW / 2.f, y - 20, 10, UI_GOLD);
         for (int i = 0; i < 4; i++) {
             float yy = y + i * 16;
@@ -431,6 +443,8 @@ void ui_pause(void) {
             char s[96];
             snprintf(s, sizeof s, "Floor %d-%d   Kills %d   Time %d:%02d", G.area + 1, G.level + 1, G.kills, (int)G.runTime / 60, (int)G.runTime % 60);
             text_csh(s, VW / 2.f, y + 70, 10, UI_DIM);
+            snprintf(s, sizeof s, "Run saved at the start of %d-%d", G.area + 1, G.level + 1);
+            text_csh(s, VW / 2.f, y + 82, 10, rgba(140, 210, 255, 200));
         }
     } else {
         float y = VH / 2.f - 50;

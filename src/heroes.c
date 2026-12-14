@@ -59,6 +59,7 @@ void buff_take(int b) {
     if (b == B_BATTERY) { P.energyMax += 100; P.energy += 100; }
     if (b == B_THIRDHAND) {}
     G.buffPick = false;
+    run_write();
     sfx(S_buff, 0.7f, 1.f);
     part_burst(P.pos, 24, 90, 0.8f, 2, rgba(255, 230, 120, 255), PA_DOT);
 }

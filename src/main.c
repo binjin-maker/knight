@@ -19,7 +19,7 @@ static int testFrames, testFrame;
 static const char *testShot;
 bool testFire, testRelease;
 
-static const char *BIOME_NAMES[NBIOME] = {"Verdant Ruins", "Frostbite Caverns", "Sunken Crypt", "Sandscour Tomb", "Toxic Mire", "Ember Depths", "Iron Citadel", "Neon Laboratory"};
+const char *BIOME_NAMES[NBIOME] = {"Verdant Ruins", "Frostbite Caverns", "Sunken Crypt", "Sandscour Tomb", "Toxic Mire", "Ember Depths", "Iron Citadel", "Neon Laboratory"};
 static const float AMBIENT[NBIOME] = {1.0f, 0.95f, 0.5f, 1.0f, 0.72f, 0.55f, 0.8f, 0.62f};
 static const Color AMBCOL[NBIOME] = {{255, 255, 255, 255}, {225, 238, 255, 255}, {150, 140, 205, 255}, {255, 240, 220, 255},
                                      {200, 230, 180, 255}, {255, 170, 140, 255}, {230, 220, 255, 255}, {170, 210, 255, 255}};
@@ -48,9 +48,13 @@ static void level_banner(void) {
     ui_banner(a, b);
 }
 
+static void seed_level(void) {
+    G.levelSeed = ((unsigned)rand() << 16) ^ (unsigned)rand() ^ (unsigned)(GetTime() * 1000.0);
+    srand(G.levelSeed);
+}
+
 void game_start_run(void) {
-    int keepGems = SD.gems;
-    (void)keepGems;
+    if (runSaved) run_abandon_saved();
     memset(G.buffs, 0, sizeof G.buffs);
     G.area = 0;
     G.level = 0;
@@ -64,12 +68,61 @@ void game_start_run(void) {
     G.biome[2] = 5 + rand() % 3;
     for (int a = 0; a < 3; a++) G.musShift[a] = rand() % 3;
     player_reset(SD.hero, false);
+    seed_level();
     world_gen(0, 0);
     G.state = ST_PLAY;
     G.paused = false;
     level_banner();
     pick_music();
     buff_pick_roll();
+    run_write();
+}
+
+bool game_continue_run(void) {
+    RunSave r;
+    if (!run_read(&r)) { run_delete(); return false; }
+    memset(G.buffs, 0, sizeof G.buffs);
+    G.area = r.area;
+    G.level = r.level;
+    for (int k = 0; k < 3; k++) { G.biome[k] = r.biome[k]; G.musShift[k] = r.mus[k]; }
+    G.kills = r.kills;
+    G.bossKills = r.bossKills;
+    G.chestsOpened = r.chests;
+    G.runTime = r.time;
+    G.bossIdx = -1;
+    G.statueBonus = 0;
+    G.won = false;
+    memcpy(G.buffs, r.buffs, sizeof G.buffs);
+    player_reset(r.hero, false);
+    P.hpMax = r.hpMax;
+    P.hp = r.hp < 1 ? 1 : r.hp > r.hpMax ? r.hpMax : r.hp;
+    P.armorMax = r.armorMax;
+    P.armor = r.armor > r.armorMax ? r.armorMax : r.armor;
+    P.energyMax = r.energyMax > 0 ? r.energyMax : P.energyMax;
+    P.energy = r.energy > P.energyMax ? P.energyMax : r.energy;
+    P.crit = r.crit;
+    P.gold = r.gold;
+    P.goldTotal = r.goldTotal;
+    P.skillCharges = r.skillCharges;
+    if (r.wcount > 0) {
+        P.wcount = r.wcount;
+        for (int k = 0; k < 3; k++) P.wpn[k] = k < r.wcount ? r.wpn[k] : -1;
+        P.wcur = r.wcur >= 0 && r.wcur < r.wcount ? r.wcur : 0;
+    }
+    G.levelSeed = r.seed;
+    srand(r.seed);
+    world_gen(G.area, G.level);
+    G.state = ST_PLAY;
+    G.paused = false;
+    G.buffPick = false;
+    level_banner();
+    pick_music();
+    if (r.pick) {
+        for (int k = 0; k < 3; k++) G.buffChoice[k] = r.pickc[k];
+        G.buffPick = true;
+        G.buffSel = 0;
+    }
+    return true;
 }
 
 void game_next_level(void) {
@@ -83,12 +136,14 @@ void game_next_level(void) {
     }
     player_reset(P.hero, true);
     G.bossIdx = -1;
+    seed_level();
     world_gen(G.area, G.level);
     level_banner();
     pick_music();
     if (newArea) buff_pick_roll();
     int depth = G.area * 5 + G.level;
     if (depth > SD.bestDepth) SD.bestDepth = depth;
+    run_write();
 }
 
 void game_to_lobby(void) {
@@ -114,6 +169,7 @@ void game_over(bool won) {
     if (won) SD.wins++;
     SD.kills += G.kills;
     save_write();
+    run_delete();
     G.state = ST_DEAD;
     G.won = won;
     G.deathT = 0;
@@ -442,6 +498,7 @@ int main(void) {
     upd_boot();
     srand(getenv("KS_SEED") ? (unsigned)atoi(getenv("KS_SEED")) : (unsigned)time(NULL));
     save_read();
+    run_refresh();
     SetConfigFlags(FLAG_WINDOW_RESIZABLE | FLAG_VSYNC_HINT);
     InitWindow(1280, 720, "Knightshade");
     if (getenv("KS_WIN")) { int ww = 1280, wh = 720; sscanf(getenv("KS_WIN"), "%dx%d", &ww, &wh); SetWindowSize(ww, wh); }
@@ -480,6 +537,46 @@ int main(void) {
             if (strstr(testMode, "dev")) G.devOpen = 1;
             if (getenv("KS_PXY")) { float dx = 0, dy = 0; sscanf(getenv("KS_PXY"), "%f,%f", &dx, &dy); P.pos.x += dx; P.pos.y += dy; update_camera(0, true); }
             if (strstr(testMode, "hero")) { for (int i = 0; i < MAX_PROP; i++) if (props[i].on && props[i].kind == PR_HERO && props[i].sub == 4) { P.pos = props[i].pos; P.pos.y += 12; } update_camera(0, true); }
+        }
+        else if (!strcmp(testMode, "runtest")) {
+            int fails = 0;
+            for (int trial = 0; trial < 4; trial++) {
+                SD.hero = trial % 3;
+                game_start_run();
+                buff_take(G.buffChoice[0]);
+                for (int k = 0; k < 2 + trial * 3; k++) {
+                    P.gold += 17 * (k + 1); P.goldTotal += 17 * (k + 1); G.kills += 5;
+                    if (k == 1) { P.wpn[1] = weapon_by_name("Katana"); P.wcount = 2; P.wcur = 1; }
+                    if (k == 3) { buff_take(B_THIRDHAND); P.wpn[2] = weapon_by_name("Pumpkin Cannon"); P.wcount = 3; }
+                    if (G.buffPick) buff_take(G.buffChoice[1]);
+                    P.hp = P.hpMax - 1;
+                    game_next_level();
+                }
+                bool pickPending = G.buffPick;
+                unsigned h = 2166136261u;
+                for (int y = 0; y < MAP_H; y++) for (int x = 0; x < MAP_W; x++) { h ^= tile[y][x] * 31u + troom[y][x] * 7u; h *= 16777619u; }
+                Player p0 = P; Game g0 = G;
+                game_to_lobby();
+                player_reset(4, false);
+                srand(999); G.biome[0] = 1; world_gen(0, 0);
+                G.state = ST_TITLE;
+                bool ok = game_continue_run();
+                unsigned h2 = 2166136261u;
+                for (int y = 0; y < MAP_H; y++) for (int x = 0; x < MAP_W; x++) { h2 ^= tile[y][x] * 31u + troom[y][x] * 7u; h2 *= 16777619u; }
+                bool same = ok && h == h2 && G.area == g0.area && G.level == g0.level && P.hero == p0.hero && P.hp == p0.hp && P.hpMax == p0.hpMax &&
+                            P.armorMax == p0.armorMax && P.energyMax == p0.energyMax && P.gold == p0.gold && P.goldTotal == p0.goldTotal &&
+                            P.wcount == p0.wcount && P.wcur == p0.wcur && !memcmp(G.buffs, g0.buffs, sizeof G.buffs) && G.kills == g0.kills &&
+                            G.biome[2] == g0.biome[2] && G.buffPick == pickPending;
+                for (int k = 0; k < P.wcount; k++) if (P.wpn[k] != p0.wpn[k]) same = false;
+                printf("runtest %d: floor %d-%d hero %s weapons %d buffs-ok %d map-same %d pick %d -> %s\n", trial, G.area + 1, G.level + 1, HDEF[P.hero].name,
+                       P.wcount, !memcmp(G.buffs, g0.buffs, sizeof G.buffs), h == h2, G.buffPick, same ? "OK" : "FAIL");
+                if (!same) fails++;
+                game_over(false);
+                RunSave rs;
+                if (run_read(&rs) || runSaved) { printf("runtest %d: save not deleted on death FAIL\n", trial); fails++; }
+            }
+            printf("runtest: %d failures\n", fails);
+            exit(0);
         }
         else if (!strcmp(testMode, "aimtest")) {
             extern int enemyShotCount;
@@ -649,6 +746,7 @@ int main(void) {
                 case 1: game_start_run(); update_camera(0, true); break;
                 case 2: game_next_level(); update_camera(0, true); break;
                 case 3: case 4: game_to_lobby(); update_camera(0, true); break;
+                case 5: if (!game_continue_run()) game_to_lobby(); update_camera(0, true); break;
                 }
                 G.fadeAction = 0;
                 G.fadeDir = -1;

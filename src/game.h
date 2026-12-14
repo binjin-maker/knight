@@ -10,7 +10,7 @@
 #include "assets_gen.h"
 #include "weapons_gen.h"
 
-#define GAME_VERSION "1.0.5"
+#define GAME_VERSION "1.0.6"
 #define TILE 16
 #define MAP_W 176
 #define MAP_H 176
@@ -232,6 +232,7 @@ typedef struct {
     float titleT;
     int statueBonus;
     float openT;
+    unsigned levelSeed;
 } Game;
 
 typedef struct {
@@ -244,6 +245,28 @@ typedef struct {
     unsigned unlocked;
     unsigned char found[(NWEAPON + 7) / 8];
 } SaveData;
+
+typedef struct {
+    int hero, area, level, biome[3], mus[3];
+    unsigned seed;
+    int kills, bossKills, chests;
+    float time;
+    int hp, hpMax, armor, armorMax, energy, energyMax, crit, gold, goldTotal, skillCharges;
+    int wcount, wcur, wpn[3];
+    int buffs[NBUFF];
+    bool pick;
+    int pickc[3];
+} RunSave;
+
+bool run_read(RunSave *r);
+void run_write(void);
+void run_delete(void);
+void run_refresh(void);
+void run_abandon_saved(void);
+bool game_continue_run(void);
+extern bool runSaved;
+extern const char *BIOME_NAMES[NBIOME];
+extern char runLabel[96];
 
 extern Game G;
 extern Player P;

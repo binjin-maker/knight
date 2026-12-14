@@ -29,6 +29,140 @@ static const char *save_file(void) {
     return savePath;
 }
 
+bool runSaved;
+char runLabel[96];
+
+static const char *run_file(void) {
+    static char p[520];
+    if (!p[0]) {
+        snprintf(p, sizeof p, "%s", save_file());
+        char *slash = strrchr(p, '/');
+        char *bs = strrchr(p, '\\');
+        if (bs > slash) slash = bs;
+        if (slash) strcpy(slash + 1, "run.txt");
+        else snprintf(p, sizeof p, "run.txt");
+    }
+    return p;
+}
+
+static int find_weapon(const char *n) {
+    for (int i = 0; i < NWEAPON; i++) if (!strcmp(WDEF[i].name, n)) return i;
+    return -1;
+}
+
+static int find_buff(const char *n) {
+    for (int i = 0; i < NBUFF; i++) if (!strcmp(buff_name(i), n)) return i;
+    return -1;
+}
+
+static int find_hero(const char *n) {
+    for (int i = 0; i < NHERO; i++) if (!strcmp(HDEF[i].name, n)) return i;
+    return -1;
+}
+
+void run_write(void) {
+    if (G.state != ST_PLAY) return;
+    char tmp[540];
+    snprintf(tmp, sizeof tmp, "%s.tmp", run_file());
+    FILE *f = fopen(tmp, "w");
+    if (!f) return;
+    fprintf(f, "v=1\nhero=%s\narea=%d\nlevel=%d\nbiome=%d,%d,%d\nmus=%d,%d,%d\nseed=%u\n", HDEF[P.hero].name, G.area, G.level,
+            G.biome[0], G.biome[1], G.biome[2], G.musShift[0], G.musShift[1], G.musShift[2], G.levelSeed);
+    fprintf(f, "kills=%d\nbosskills=%d\nchests=%d\ntime=%.1f\n", G.kills, G.bossKills, G.chestsOpened, G.runTime);
+    fprintf(f, "hp=%d\nhpmax=%d\narmor=%d\narmormax=%d\nenergy=%d\nenergymax=%d\ncrit=%d\ngold=%d\ngoldtotal=%d\ncharges=%d\n",
+            P.hp, P.hpMax, P.armor, P.armorMax, P.energy, P.energyMax, P.crit, P.gold, P.goldTotal, P.skillCharges);
+    fprintf(f, "wcur=%d\n", P.wcur);
+    for (int k = 0; k < P.wcount && k < 3; k++) if (P.wpn[k] >= 0) fprintf(f, "wpn=%s\n", WDEF[P.wpn[k]].name);
+    for (int i = 0; i < NBUFF; i++) if (G.buffs[i] > 0) fprintf(f, "buff=%s|%d\n", buff_name(i), G.buffs[i]);
+    if (G.buffPick) for (int k = 0; k < 3; k++) fprintf(f, "pick=%s\n", buff_name(G.buffChoice[k]));
+    fprintf(f, "end=1\n");
+    fclose(f);
+    remove(run_file());
+    rename(tmp, run_file());
+    save_write();
+    run_refresh();
+}
+
+bool run_read(RunSave *r) {
+    memset(r, 0, sizeof *r);
+    r->hero = -1;
+    FILE *f = fopen(run_file(), "r");
+    if (!f) return false;
+    char line[512];
+    int npick = 0;
+    bool end = false;
+    while (fgets(line, sizeof line, f)) {
+        line[strcspn(line, "\r\n")] = 0;
+        char *eq = strchr(line, '=');
+        if (!eq) continue;
+        *eq = 0;
+        char *v = eq + 1;
+        int iv = atoi(v);
+        if (!strcmp(line, "hero")) r->hero = find_hero(v);
+        else if (!strcmp(line, "area")) r->area = iv;
+        else if (!strcmp(line, "level")) r->level = iv;
+        else if (!strcmp(line, "biome")) sscanf(v, "%d,%d,%d", &r->biome[0], &r->biome[1], &r->biome[2]);
+        else if (!strcmp(line, "mus")) sscanf(v, "%d,%d,%d", &r->mus[0], &r->mus[1], &r->mus[2]);
+        else if (!strcmp(line, "seed")) r->seed = (unsigned)strtoul(v, NULL, 10);
+        else if (!strcmp(line, "kills")) r->kills = iv;
+        else if (!strcmp(line, "bosskills")) r->bossKills = iv;
+        else if (!strcmp(line, "chests")) r->chests = iv;
+        else if (!strcmp(line, "time")) r->time = (float)atof(v);
+        else if (!strcmp(line, "hp")) r->hp = iv;
+        else if (!strcmp(line, "hpmax")) r->hpMax = iv;
+        else if (!strcmp(line, "armor")) r->armor = iv;
+        else if (!strcmp(line, "armormax")) r->armorMax = iv;
+        else if (!strcmp(line, "energy")) r->energy = iv;
+        else if (!strcmp(line, "energymax")) r->energyMax = iv;
+        else if (!strcmp(line, "crit")) r->crit = iv;
+        else if (!strcmp(line, "gold")) r->gold = iv;
+        else if (!strcmp(line, "goldtotal")) r->goldTotal = iv;
+        else if (!strcmp(line, "charges")) r->skillCharges = iv;
+        else if (!strcmp(line, "wcur")) r->wcur = iv;
+        else if (!strcmp(line, "wpn")) { int w = find_weapon(v); if (w >= 0 && r->wcount < 3) r->wpn[r->wcount++] = w; }
+        else if (!strcmp(line, "buff")) {
+            char *bar = strchr(v, '|');
+            int cnt = 1;
+            if (bar) { *bar = 0; cnt = atoi(bar + 1); }
+            int b = find_buff(v);
+            if (b >= 0) r->buffs[b] = cnt > 0 ? cnt : 1;
+        } else if (!strcmp(line, "pick")) { int b = find_buff(v); if (b >= 0 && npick < 3) r->pickc[npick++] = b; }
+        else if (!strcmp(line, "end")) end = true;
+    }
+    fclose(f);
+    r->pick = npick == 3;
+    if (!end || r->hero < 0 || r->area < 0 || r->area > 2 || r->level < 0 || r->level > 4) return false;
+    if (r->biome[0] < 0 || r->biome[0] > 1 || r->biome[1] < 2 || r->biome[1] > 4 || r->biome[2] < 5 || r->biome[2] > 7) return false;
+    for (int k = 0; k < 3; k++) if (r->mus[k] < 0 || r->mus[k] > 2) r->mus[k] = 0;
+    if (r->hpMax < 1) return false;
+    return true;
+}
+
+void run_delete(void) {
+    remove(run_file());
+    run_refresh();
+}
+
+void run_refresh(void) {
+    RunSave r;
+    runSaved = run_read(&r);
+    runLabel[0] = 0;
+    if (runSaved) snprintf(runLabel, sizeof runLabel, "%d-%d  %s  -  %s", r.area + 1, r.level + 1, BIOME_NAMES[r.biome[r.area]], HDEF[r.hero].name);
+}
+
+void run_abandon_saved(void) {
+    RunSave r;
+    if (run_read(&r)) {
+        int gems = r.goldTotal / 2 + r.kills / 3 + r.bossKills * 40 + r.area * 25;
+        if (r.buffs[B_GEMS] > 0) gems = gems * 5 / 4;
+        SD.gems += gems;
+        SD.runs++;
+        SD.kills += r.kills;
+        save_write();
+    }
+    run_delete();
+}
+
 void save_write(void) {
     FILE *f = fopen(save_file(), "w");
     if (!f) return;
