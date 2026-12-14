@@ -3,18 +3,18 @@
 Player P;
 
 const HeroDef HDEF[NHERO] = {
-    {"Vanguard", "the Steadfast", "Dual Wield", "Fires both weapons at once for 6s.", 0, 7, 6, 180, 0, 0, 0, 84, 16, "Old Pistol"},
-    {"Drifter", "the Quick", "Combat Roll", "Roll through danger, untouchable. 2 charges.", 1, 5, 4, 180, 10, 0, 1, 90, 2.2f, "Rusty Revolver"},
-    {"Hexer", "the Stormcaller", "Chain Lightning", "Lightning arcs between up to 6 foes and stuns them.", 2, 3, 5, 260, 5, 0, 2, 82, 8, "Wand of Sparks"},
-    {"Ranger", "of the Wilds", "Thornbind", "Vines root and shred every foe in an area.", 3, 5, 3, 200, 10, 350, 3, 88, 11, "Short Bow"},
-    {"Alchemist", "the Brewer", "Toxic Flask", "Lob a flask that leaves a lingering poison cloud.", 4, 6, 4, 180, 5, 450, 4, 84, 8, "Dart Pistol"},
-    {"Tinker", "the Builder", "Auto-Turret", "Deploy a turret that shoots nearby foes for 14s.", 5, 6, 4, 190, 0, 600, 5, 84, 15, "Nail Gun"},
-    {"Nocturne", "the Pale", "Blood Drain", "Drain life from nearby foes and heal yourself.", 6, 6, 4, 180, 5, 750, 6, 86, 14, "Bone Toss"},
-    {"Templar", "the Radiant", "Holy Aegis", "Become untouchable for 3s and reflect bullets.", 7, 4, 8, 160, 0, 900, 7, 82, 16, "Mace"},
-    {"Cleric", "the Merciful", "Sanctuary", "A holy circle that heals and restores armor.", 8, 4, 5, 230, 0, 1000, 8, 82, 22, "Apprentice Wand"},
-    {"Berserker", "the Unbroken", "Whirlwind", "Spin with your blade, shredding foes and bullets.", 9, 8, 3, 160, 0, 1200, 9, 86, 11, "Hatchet"},
-    {"Unit-7", "the Machine", "Missile Swarm", "Unleash 10 homing missiles.", 10, 4, 7, 210, 0, 1350, 10, 82, 13, "Zapper"},
-    {"Shade", "the Silent", "Shadow Strike", "Dash through foes. Kills refresh the cooldown.", 11, 4, 4, 180, 20, 1500, 11, 92, 6, "Shuriken"},
+    {"Vanguard", "the Steadfast", "Dual Wield", "Fires both weapons at once for 6s.", 0, 7, 6, 180, 0, 0, 0, 84, 16, "Old Pistol", "Elite Pistol"},
+    {"Drifter", "the Quick", "Combat Roll", "Roll through danger, untouchable. 2 charges.", 1, 5, 4, 180, 10, 0, 1, 90, 2.2f, "Rusty Revolver", "Desert Hawk"},
+    {"Hexer", "the Stormcaller", "Chain Lightning", "Lightning arcs between up to 6 foes and stuns them.", 2, 3, 5, 260, 5, 0, 2, 82, 8, "Wand of Sparks", "Thunder Staff"},
+    {"Ranger", "of the Wilds", "Thornbind", "Vines root and shred every foe in an area.", 3, 5, 3, 200, 10, 350, 3, 88, 11, "Short Bow", "Hunter's Bow"},
+    {"Alchemist", "the Brewer", "Toxic Flask", "Lob a flask that leaves a lingering poison cloud.", 4, 6, 4, 180, 5, 450, 4, 84, 8, "Dart Pistol", "Toxic Revolver"},
+    {"Tinker", "the Builder", "Auto-Turret", "Deploy a turret that shoots nearby foes for 14s.", 5, 6, 4, 190, 0, 600, 5, 84, 15, "Nail Gun", "Rivet Driver"},
+    {"Nocturne", "the Pale", "Blood Drain", "Drain life from nearby foes and heal yourself.", 6, 6, 4, 180, 5, 750, 6, 86, 14, "Bone Toss", "Feather Darts"},
+    {"Templar", "the Radiant", "Holy Aegis", "Become untouchable for 3s and reflect bullets.", 7, 4, 8, 160, 0, 900, 7, 82, 16, "Mace", "Morning Star"},
+    {"Cleric", "the Merciful", "Sanctuary", "A holy circle that heals and restores armor.", 8, 4, 5, 230, 0, 1000, 8, 82, 22, "Apprentice Wand", "Wizard's Wand"},
+    {"Berserker", "the Unbroken", "Whirlwind", "Spin with your blade, shredding foes and bullets.", 9, 8, 3, 160, 0, 1200, 9, 86, 11, "Hatchet", "Viking Axe"},
+    {"Unit-7", "the Machine", "Missile Swarm", "Unleash 10 homing missiles.", 10, 4, 7, 210, 0, 1350, 10, 82, 13, "Zapper", "Ion Blaster"},
+    {"Shade", "the Silent", "Shadow Strike", "Dash through foes. Kills refresh the cooldown.", 11, 4, 4, 180, 20, 1500, 11, 92, 6, "Shuriken", "Ninja Stars"},
 };
 
 const char *const BUFF_NAMES[NBUFF] = {
@@ -112,7 +112,7 @@ float player_rate_mult(void) {
 }
 
 static const int HUP_COST[HERO_MAXLV + 1] = {0, 200, 400, 650, 1000, 1400, 1900, 2500, 0};
-static const char *const HUP_DESC[HERO_MAXLV + 1] = {"", "", "+1 max HP", "+1 max armor", "+30 max energy", "+5% crit chance", "+1 max HP", "Skill 15% faster", "+1 armor, +30 energy"};
+static const char *const HUP_DESC[HERO_MAXLV + 1] = {"", "", "+1 max HP", "+1 max armor", "Rare starter weapon", "+5% crit chance", "+1 max HP", "Skill 15% faster", "+1 armor, +60 energy"};
 
 int hero_lv(int h) {
     int l = h >= 0 && h < NHERO ? SD.heroLv[h] : 1;
@@ -125,10 +125,12 @@ void hero_stats(int h, int lv, int *hp, int *armor, int *energy, int *crit, floa
     const HeroDef *d = &HDEF[h];
     *hp = d->hp + (lv >= 2) + (lv >= 6);
     *armor = d->armor + (lv >= 3) + (lv >= 8);
-    *energy = d->energy + (lv >= 4 ? 30 : 0) + (lv >= 8 ? 30 : 0);
+    *energy = d->energy + (lv >= 8 ? 60 : 0);
     *crit = d->crit + (lv >= 5 ? 5 : 0);
     *cd = d->skillCd * (lv >= 7 ? 0.85f : 1.f);
 }
+
+const char *hero_start_weapon(int h, int lv) { return lv >= 4 ? HDEF[h].rareWeapon : HDEF[h].startWeapon; }
 
 float hero_cd(void) {
     int hp, ar, en, cr;
@@ -158,7 +160,7 @@ void player_reset(int hero, bool keepRun) {
         P.armorMax = P.armor = ar;
         P.energyMax = P.energy = en;
         P.crit = cr;
-        P.wpn[0] = weapon_by_name(h->startWeapon);
+        P.wpn[0] = weapon_by_name(hero_start_weapon(hero, hero_lv(hero)));
         P.wcount = 1;
         P.wcur = 0;
         P.face = 1;

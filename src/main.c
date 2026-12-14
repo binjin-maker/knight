@@ -657,6 +657,19 @@ int main(void) {
                 hero_stats(h, HERO_MAXLV, &hp, &ar, &en, &cr, &cd);
                 const HeroDef *d = &HDEF[h];
                 bool statsOk = P.hpMax == d->hp + 2 && P.armorMax == d->armor + 2 && P.energyMax == d->energy + 60 && P.crit == d->crit + 5 && fabsf(hero_cd() - d->skillCd * 0.85f) < 0.001f && P.hpMax == hp;
+                int w0 = weapon_by_name(d->startWeapon), w8 = P.wpn[0];
+                #define WGROUP(c) ((c) == WC_STAFF ? 0 : ((c) >= WC_SWORD && (c) <= WC_FIST) || (c) == WC_SPECIAL_MELEE ? 1 : 2)
+                bool rareOk = w8 >= 0 && w8 == weapon_by_name(d->rareWeapon) && WDEF[w8].rar == 2 && WGROUP(WDEF[w8].cls) == WGROUP(WDEF[w0].cls);
+                SD.heroLv[h] = 3;
+                game_over(false);
+                game_start_run();
+                rareOk = rareOk && P.wpn[0] == w0;
+                SD.heroLv[h] = 4;
+                game_over(false);
+                game_start_run();
+                rareOk = rareOk && P.wpn[0] == w8;
+                SD.heroLv[h] = HERO_MAXLV;
+                static const char *GN[3] = {"magic", "melee", "gun"};
                 save_write();
                 int keep = SD.heroLv[h];
                 SD.heroLv[h] = 1;
@@ -665,9 +678,9 @@ int main(void) {
                 for (int i = 0; i < NHERO; i++) SD.heroLv[i] = 1;
                 SD.gems = 150;
                 bool poor = !hero_upgrade(h) && hero_lv(h) == 1 && SD.gems == 150;
-                bool ok = steps == HERO_MAXLV - 1 && spent == 8050 && capped && statsOk && persisted && poor;
-                printf("herotest %-9s: %d upgrades for %d gems, Lv8 stats HP %d armor %d energy %d crit %d%% cd %.1fs, saved %d, broke-guard %d -> %s\n",
-                       d->name, steps, spent, P.hpMax, P.armorMax, P.energyMax, P.crit, hero_cd(), persisted, poor, ok ? "OK" : "FAIL");
+                bool ok = steps == HERO_MAXLV - 1 && spent == 8050 && capped && statsOk && persisted && poor && rareOk;
+                printf("herotest %-9s: %d upgrades for %d gems, Lv8 HP %d armor %d energy %d crit %d%%, saved %d, broke-guard %d | %s (%s) -> Lv4 %s (%s, rare %d) -> %s\n",
+                       d->name, steps, spent, P.hpMax, P.armorMax, P.energyMax, P.crit, persisted, poor, d->startWeapon, GN[WGROUP(WDEF[w0].cls)], d->rareWeapon, GN[WGROUP(WDEF[w8].cls)], WDEF[w8].rar, ok ? "OK" : "FAIL");
                 if (!ok) fails++;
                 game_over(false);
             }

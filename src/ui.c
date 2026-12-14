@@ -290,7 +290,7 @@ void ui_lobby(void) {
         snprintf(s, sizeof s, "Skill: %s", h->skill);
         text(s, x + 6, y + 28, 10, rgba(140, 220, 255, 255));
         text(h->desc, x + 6, y + 39, 10, UI_DIM);
-        snprintf(s, sizeof s, "Starts with: %s", h->startWeapon);
+        snprintf(s, sizeof s, "Starts with: %s", hero_start_weapon(pr->sub, lv));
         text(s, x + 6, y + 50, 10, UI_DIM);
         if (P.hero == pr->sub) snprintf(s, sizeof s, lv >= HERO_MAXLV ? "Selected  -  [E] Upgrades (max level)" : "Selected  -  [E] Upgrade hero");
         else if (unlocked) snprintf(s, sizeof s, "[E] Play as %s", h->name);
@@ -683,7 +683,7 @@ void ui_upgrade(void) {
     int h = P.hero, lv = hero_lv(h);
     const HeroDef *d = &HDEF[h];
     DrawRectangle(0, 0, VW, VH, rgba(8, 4, 14, 205));
-    float w = 320, hh = 214;
+    float w = 320, hh = 226;
     float x = roundf(VW / 2.f - w / 2), y = roundf(VH / 2.f - hh / 2);
     panel(x, y, w, hh, UI_BG, UI_GOLD);
     char s[96];
@@ -718,10 +718,17 @@ void ui_upgrade(void) {
         text(now[k], x + 160, yy, 10, UI_TXT);
         if (add[k][0]) text(add[k], x + 160 + text_w(now[k], 10) + 6, yy, 10, rgba(120, 240, 120, 255));
     }
+    const char *wn0 = hero_start_weapon(h, lv), *wn1 = hero_start_weapon(h, lv < HERO_MAXLV ? lv + 1 : lv);
+    text("Starter", x + 72, y + 82, 10, UI_DIM);
+    text(wn0, x + 116, y + 82, 10, rarity_col(WDEF[weapon_by_name(wn0)].rar));
+    if (wn1 != wn0) {
+        snprintf(s, sizeof s, "> %s", wn1);
+        text(s, x + 116 + text_w(wn0, 10) + 5, y + 82, 10, rgba(120, 240, 120, 255));
+    }
     snprintf(s, sizeof s, "Skill: %s", d->skill);
-    text(s, x + 72, y + 84 - 8 + 6, 10, rgba(140, 220, 255, 255));
+    text(s, x + 72, y + 95, 10, rgba(140, 220, 255, 255));
 
-    float ly = y + 98;
+    float ly = y + 110;
     for (int L = 2; L <= HERO_MAXLV; L++) {
         int row = L - 2, col = row / 4, r = row % 4;
         float xx = x + 8 + col * 154, yy = ly + r * 13;

@@ -10,7 +10,7 @@
 #include "assets_gen.h"
 #include "weapons_gen.h"
 
-#define GAME_VERSION "1.0.11"
+#define GAME_VERSION "1.0.12"
 #define TILE 16
 #define MAP_W 176
 #define MAP_H 176
@@ -63,7 +63,7 @@ typedef struct {
     const char *name, *title, *skill, *desc;
     int spr, hp, armor, energy, crit, price, skillId;
     float speed, skillCd;
-    const char *startWeapon;
+    const char *startWeapon, *rareWeapon;
 } HeroDef;
 
 typedef struct {
@@ -462,6 +462,7 @@ int hero_up_cost(int lv);
 const char *hero_up_desc(int lv);
 void hero_stats(int h, int lv, int *hp, int *armor, int *energy, int *crit, float *cd);
 float hero_cd(void);
+const char *hero_start_weapon(int h, int lv);
 bool hero_upgrade(int h);
 void ui_upgrade(void);
 void player_update(float dt);
