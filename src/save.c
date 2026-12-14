@@ -193,6 +193,8 @@ void save_write(void) {
     fprintf(f, "gems=%d\nruns=%d\nwins=%d\nkills=%d\nbest=%d\nbestdoom=%d\nhero=%d\nunlocked=%u\n", SD.gems, SD.runs, SD.wins, SD.kills, SD.bestDepth, SD.bestDoom, SD.hero, SD.unlocked);
     fprintf(f, "found=");
     for (size_t i = 0; i < sizeof SD.found; i++) fprintf(f, "%02x", SD.found[i]);
+    fprintf(f, "\nherolv=");
+    for (int i = 0; i < NHERO; i++) fprintf(f, "%s%d", i ? "," : "", SD.heroLv[i] < 1 ? 1 : SD.heroLv[i]);
     fprintf(f, "\nmusic=%d\nsfx=%d\nshake=%d\nfull=%d\nautomelee=%d\nfps=%d\n", (int)roundf(SV.volMusic * 100), (int)roundf(SV.volSfx * 100), SV.shake, SV.fullscreen, SV.autoMelee, SV.showFps);
     fclose(f);
 }
@@ -217,6 +219,16 @@ void save_read(void) {
         else if (!strcmp(line, "bestdoom")) SD.bestDoom = iv;
         else if (!strcmp(line, "hero")) SD.hero = iv >= 0 && iv < NHERO ? iv : 0;
         else if (!strcmp(line, "unlocked")) SD.unlocked = (unsigned)strtoul(v, NULL, 10) | 0x7;
+        else if (!strcmp(line, "herolv")) {
+            char *q = v;
+            for (int i = 0; i < NHERO && *q; i++) {
+                SD.heroLv[i] = (int)strtol(q, &q, 10);
+                if (SD.heroLv[i] < 1) SD.heroLv[i] = 1;
+                if (SD.heroLv[i] > HERO_MAXLV) SD.heroLv[i] = HERO_MAXLV;
+                if (*q == ',') q++;
+                else break;
+            }
+        }
         else if (!strcmp(line, "found")) {
             for (size_t i = 0; i < sizeof SD.found && v[i * 2] && v[i * 2 + 1] && v[i * 2] != '\n'; i++) {
                 char h[3] = {v[i * 2], v[i * 2 + 1], 0};

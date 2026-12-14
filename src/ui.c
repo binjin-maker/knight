@@ -109,7 +109,7 @@ void ui_hud(void) {
         stat_bar(8, 50, 2, P.energy, P.energyMax, rgba(70, 150, 255, 255));
         weapon_panel(VW - 100, VH - 38);
         skill_icon(VW - 130, VH - 38);
-        if (!G.codexOpen && !G.devOpen && !G.paused) {
+        if (!G.codexOpen && !G.upgOpen && !G.devOpen && !G.paused) {
             const char *hint = "WASD move  LMB fire  RMB skill  Q swap  E use";
             int hw = text_w(hint, 10);
             DrawRectangle(4, VH - 17, hw + 8, 13, rgba(20, 14, 30, 170));
@@ -178,7 +178,7 @@ void ui_prompts(void) {
         float a = fminf(1, G.msgT * 3);
         text_csh(G.msg, VW / 2.f, VH * 0.72f, 10, cfade(rgba(255, 240, 220, 255), a));
     }
-    if (G.paused || G.buffPick || G.codexOpen || P.dead) return;
+    if (G.paused || G.buffPick || G.codexOpen || G.upgOpen || P.dead) return;
     Vector2 sp = {P.pos.x - icam.x, P.pos.y - icam.y};
     if (G.state == ST_LOBBY)
         for (int i = 0; i < MAX_PROP; i++) {
@@ -268,8 +268,11 @@ void ui_lobby(void) {
         if (!pr->on || pr->kind != PR_HERO || vdist(pr->pos, P.pos) > 24) continue;
         const HeroDef *h = &HDEF[pr->sub];
         bool unlocked = SD.unlocked & (1u << pr->sub);
+        int lv = hero_lv(pr->sub), shp, sar, sen, scr;
+        float scd;
+        hero_stats(pr->sub, lv, &shp, &sar, &sen, &scr, &scd);
         char st[96];
-        snprintf(st, sizeof st, "HP %d   Armor %d   Energy %d   Crit %d%%", h->hp, h->armor, h->energy, h->crit);
+        snprintf(st, sizeof st, "HP %d   Armor %d   Energy %d   Crit %d%%", shp, sar, sen, scr);
         float w = (float)(text_w(st, 10) > text_w(h->desc, 10) ? text_w(st, 10) : text_w(h->desc, 10)) + 14;
         if (w > VW - 8) w = VW - 8;
         float hgt = 78;
@@ -279,14 +282,17 @@ void ui_lobby(void) {
         snprintf(t, sizeof t, "%s %s", h->name, h->title);
         text(t, x + 6, y + 4, 10, UI_GOLD);
         char s[96];
-        snprintf(s, sizeof s, "HP %d   Armor %d   Energy %d   Crit %d%%", h->hp, h->armor, h->energy, h->crit);
-        text(s, x + 6, y + 16, 10, UI_TXT);
+        if (unlocked) {
+            snprintf(s, sizeof s, "Lv %d", lv);
+            text(s, x + w - 6 - text_w(s, 10), y + 4, 10, lv >= HERO_MAXLV ? rgba(255, 170, 60, 255) : rgba(140, 220, 255, 255));
+        }
+        text(st, x + 6, y + 16, 10, UI_TXT);
         snprintf(s, sizeof s, "Skill: %s", h->skill);
         text(s, x + 6, y + 28, 10, rgba(140, 220, 255, 255));
         text(h->desc, x + 6, y + 39, 10, UI_DIM);
         snprintf(s, sizeof s, "Starts with: %s", h->startWeapon);
         text(s, x + 6, y + 50, 10, UI_DIM);
-        if (P.hero == pr->sub) snprintf(s, sizeof s, "Selected");
+        if (P.hero == pr->sub) snprintf(s, sizeof s, lv >= HERO_MAXLV ? "Selected  -  [E] Upgrades (max level)" : "Selected  -  [E] Upgrade hero");
         else if (unlocked) snprintf(s, sizeof s, "[E] Play as %s", h->name);
         else snprintf(s, sizeof s, "[E] Unlock for %d gems", h->price);
         text(s, x + 6, y + 63, 10, !unlocked && SD.gems < h->price ? rgba(255, 110, 110, 255) : UI_TXT);
@@ -671,4 +677,100 @@ void ui_dev(void) {
     if (IsKeyPressed(KEY_UP) || IsKeyPressed(KEY_W)) G.devSel = (G.devSel + 9) % 10;
     if (IsKeyPressed(KEY_DOWN) || IsKeyPressed(KEY_S)) G.devSel = (G.devSel + 1) % 10;
     if (IsKeyPressed(KEY_ESCAPE)) G.devOpen = 0;
+}
+
+void ui_upgrade(void) {
+    int h = P.hero, lv = hero_lv(h);
+    const HeroDef *d = &HDEF[h];
+    DrawRectangle(0, 0, VW, VH, rgba(8, 4, 14, 205));
+    float w = 320, hh = 214;
+    float x = roundf(VW / 2.f - w / 2), y = roundf(VH / 2.f - hh / 2);
+    panel(x, y, w, hh, UI_BG, UI_GOLD);
+    char s[96];
+    snprintf(s, sizeof s, "%s %s", d->name, d->title);
+    text(s, x + 8, y + 6, 10, UI_GOLD);
+    snprintf(s, sizeof s, "Lv %d / %d", lv, HERO_MAXLV);
+    text(s, x + w - 8 - text_w(s, 10), y + 6, 10, lv >= HERO_MAXLV ? rgba(255, 170, 60, 255) : rgba(140, 220, 255, 255));
+
+    int base = G_HERO_VANGUARD + h * G_HERO_VANGUARD_N;
+    float bob = sinf(gtime * 3) * 1.5f;
+    panel(x + 8, y + 20, 56, 64, rgba(30, 24, 42, 255), UI_BD);
+    spr_ui_scaled(base + ((int)(gtime * 4) % 2), x + 36 - SPR[base].w * 1.5f, y + 50 - SPR[base].h * 1.5f + bob, 3.f, WHITE);
+
+    int hp0, ar0, en0, cr0, hp1, ar1, en1, cr1;
+    float cd0, cd1;
+    hero_stats(h, lv, &hp0, &ar0, &en0, &cr0, &cd0);
+    hero_stats(h, lv < HERO_MAXLV ? lv + 1 : lv, &hp1, &ar1, &en1, &cr1, &cd1);
+    const char *names[5] = {"Max HP", "Max armor", "Max energy", "Crit chance", "Skill cooldown"};
+    char now[5][24], add[5][24];
+    int v0[4] = {hp0, ar0, en0, cr0}, v1[4] = {hp1, ar1, en1, cr1};
+    for (int k = 0; k < 4; k++) {
+        snprintf(now[k], 24, k == 3 ? "%d%%" : "%d", v0[k]);
+        add[k][0] = 0;
+        if (v1[k] > v0[k]) snprintf(add[k], 24, k == 3 ? "+%d%%" : "+%d", v1[k] - v0[k]);
+    }
+    snprintf(now[4], 24, "%.1fs", cd0);
+    add[4][0] = 0;
+    if (cd1 < cd0) snprintf(add[4], 24, "-%.1fs", cd0 - cd1);
+    for (int k = 0; k < 5; k++) {
+        float yy = y + 22 + k * 12;
+        text(names[k], x + 72, yy, 10, UI_DIM);
+        text(now[k], x + 160, yy, 10, UI_TXT);
+        if (add[k][0]) text(add[k], x + 160 + text_w(now[k], 10) + 6, yy, 10, rgba(120, 240, 120, 255));
+    }
+    snprintf(s, sizeof s, "Skill: %s", d->skill);
+    text(s, x + 72, y + 84 - 8 + 6, 10, rgba(140, 220, 255, 255));
+
+    float ly = y + 98;
+    for (int L = 2; L <= HERO_MAXLV; L++) {
+        int row = L - 2, col = row / 4, r = row % 4;
+        float xx = x + 8 + col * 154, yy = ly + r * 13;
+        bool got = L <= lv, next = L == lv + 1;
+        Color c = got ? rgba(120, 220, 120, 255) : next ? UI_GOLD : UI_DIM;
+        DrawRectangle((int)xx, (int)yy + 2, 7, 7, rgba(20, 16, 26, 255));
+        DrawRectangleLines((int)xx, (int)yy + 2, 7, 7, c);
+        if (got) DrawRectangle((int)xx + 2, (int)yy + 4, 3, 3, c);
+        snprintf(s, sizeof s, "Lv%d %s", L, hero_up_desc(L));
+        text(s, xx + 11, yy, 10, c);
+    }
+
+    int cost = hero_up_cost(lv);
+    bool maxed = lv >= HERO_MAXLV, afford = SD.gems >= cost;
+    float bw = 150, bh = 22, bx = roundf(x + w / 2 - bw / 2), by = y + hh - 52;
+    bool hv = !maxed && hover(bx, by, bw, bh);
+    panel(bx, by, bw, bh, hv && afford ? rgba(70, 56, 30, 255) : rgba(34, 28, 44, 255), maxed ? rgba(255, 170, 60, 255) : afford ? UI_GOLD : rgba(140, 70, 70, 255));
+    if (maxed) text_csh("MAX LEVEL", bx + bw / 2, by + 6, 10, rgba(255, 170, 60, 255));
+    else {
+        snprintf(s, sizeof s, "UPGRADE   %d", cost);
+        float tw = text_w(s, 10) + 12;
+        text(s, bx + bw / 2 - tw / 2, by + 6, 10, afford ? UI_GOLD : rgba(255, 120, 110, 255));
+        spr_ui(G_GEM, bx + bw / 2 + tw / 2 - 9, by + 6, WHITE);
+    }
+    snprintf(s, sizeof s, "You have %d", SD.gems);
+    float tw2 = text_w(s, 10) + 12;
+    text(s, x + w / 2 - tw2 / 2, by + bh + 5, 10, UI_TXT);
+    spr_ui(G_GEM, x + w / 2 + tw2 / 2 - 9, by + bh + 5, WHITE);
+    text_csh("Applies to new runs  -  ESC / right-click to close", x + w / 2, y + hh - 12, 10, UI_DIM);
+
+    bool buy = !maxed && ((hv && IsMouseButtonPressed(MOUSE_BUTTON_LEFT)) || IsKeyPressed(KEY_ENTER));
+    if (buy) {
+        if (hero_upgrade(h)) {
+            Vector2 pp = P.pos;
+            player_reset(h, false);
+            P.pos = pp;
+            P.invT = 0;
+            sfx(S_levelup, 0.7f, 1.f);
+            part_burst(P.pos, 30, 90, 0.8f, 2, rgba(255, 230, 140, 255), PA_DOT);
+            char sb[48];
+            snprintf(sb, sizeof sb, "Lv %d  -  %s", hero_lv(h), hero_up_desc(hero_lv(h)));
+            ui_banner(d->name, sb);
+        } else {
+            sfx(S_error, 0.5f, 1.f);
+            ui_msg("Not enough gems");
+        }
+    }
+    if (gtime != G.openT && (IsKeyPressed(KEY_ESCAPE) || IsKeyPressed(KEY_E) || IsMouseButtonPressed(MOUSE_BUTTON_RIGHT))) {
+        G.upgOpen = 0;
+        sfx(S_pause_out, 0.5f, 1.f);
+    }
 }

@@ -10,7 +10,7 @@
 #include "assets_gen.h"
 #include "weapons_gen.h"
 
-#define GAME_VERSION "1.0.10"
+#define GAME_VERSION "1.0.11"
 #define TILE 16
 #define MAP_W 176
 #define MAP_H 176
@@ -226,7 +226,7 @@ typedef struct {
     int gemsEarned;
     bool won;
     float deathT;
-    int codexOpen, codexScroll, codexSel;
+    int codexOpen, codexScroll, codexSel, upgOpen;
     int devOpen, devSel, devGod, devScroll;
     char devBuf[8];
     float msgT;
@@ -251,6 +251,7 @@ typedef struct {
 
 typedef struct {
     int gems, runs, wins, kills, bestDepth, hero, bestDoom;
+    int heroLv[NHERO];
     unsigned unlocked;
     unsigned char found[(NWEAPON + 7) / 8];
 } SaveData;
@@ -455,6 +456,14 @@ int weapon_energy_cost(int wid);
 
 // heroes.c
 void player_reset(int hero, bool keepRun);
+#define HERO_MAXLV 8
+int hero_lv(int h);
+int hero_up_cost(int lv);
+const char *hero_up_desc(int lv);
+void hero_stats(int h, int lv, int *hp, int *armor, int *energy, int *crit, float *cd);
+float hero_cd(void);
+bool hero_upgrade(int h);
+void ui_upgrade(void);
 void player_update(float dt);
 void player_draw(void);
 void skill_use(void);

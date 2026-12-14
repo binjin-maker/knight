@@ -630,9 +630,49 @@ int main(void) {
         if (!strncmp(testMode, "lobby", 5)) {
             game_to_lobby(); update_camera(0, true);
             if (strstr(testMode, "codex")) { G.codexOpen = 1; for (int i = 0; i < NWEAPON; i += 2) weapon_found(i); }
+            if (strstr(testMode, "upg")) { SD.heroLv[SD.hero] = getenv("KS_LV") ? atoi(getenv("KS_LV")) : 3; player_reset(SD.hero, false); G.upgOpen = 1; G.openT = -1; }
             if (strstr(testMode, "dev")) G.devOpen = 1;
             if (getenv("KS_PXY")) { float dx = 0, dy = 0; sscanf(getenv("KS_PXY"), "%f,%f", &dx, &dy); P.pos.x += dx; P.pos.y += dy; update_camera(0, true); }
             if (strstr(testMode, "hero")) { for (int i = 0; i < MAX_PROP; i++) if (props[i].on && props[i].kind == PR_HERO && props[i].sub == 4) { P.pos = props[i].pos; P.pos.y += 12; } update_camera(0, true); }
+        }
+        else if (!strcmp(testMode, "herotest")) {
+            int fails = 0;
+            for (int h = 0; h < NHERO; h++) {
+                for (int i = 0; i < NHERO; i++) SD.heroLv[i] = 1;
+                SD.gems = 9000;
+                int spent = 0, steps = 0;
+                while (hero_lv(h) < HERO_MAXLV) {
+                    int c = hero_up_cost(hero_lv(h)), g0 = SD.gems;
+                    if (!hero_upgrade(h)) break;
+                    spent += g0 - SD.gems;
+                    if (g0 - SD.gems != c) fails++;
+                    steps++;
+                }
+                bool capped = !hero_upgrade(h) && hero_lv(h) == HERO_MAXLV && SD.gems == 9000 - spent;
+                SD.hero = h;
+                SD.unlocked |= 1u << h;
+                game_start_run();
+                int hp, ar, en, cr;
+                float cd;
+                hero_stats(h, HERO_MAXLV, &hp, &ar, &en, &cr, &cd);
+                const HeroDef *d = &HDEF[h];
+                bool statsOk = P.hpMax == d->hp + 2 && P.armorMax == d->armor + 2 && P.energyMax == d->energy + 60 && P.crit == d->crit + 5 && fabsf(hero_cd() - d->skillCd * 0.85f) < 0.001f && P.hpMax == hp;
+                save_write();
+                int keep = SD.heroLv[h];
+                SD.heroLv[h] = 1;
+                save_read();
+                bool persisted = SD.heroLv[h] == keep;
+                for (int i = 0; i < NHERO; i++) SD.heroLv[i] = 1;
+                SD.gems = 150;
+                bool poor = !hero_upgrade(h) && hero_lv(h) == 1 && SD.gems == 150;
+                bool ok = steps == HERO_MAXLV - 1 && spent == 8050 && capped && statsOk && persisted && poor;
+                printf("herotest %-9s: %d upgrades for %d gems, Lv8 stats HP %d armor %d energy %d crit %d%% cd %.1fs, saved %d, broke-guard %d -> %s\n",
+                       d->name, steps, spent, P.hpMax, P.armorMax, P.energyMax, P.crit, hero_cd(), persisted, poor, ok ? "OK" : "FAIL");
+                if (!ok) fails++;
+                game_over(false);
+            }
+            printf("herotest: %d failures\n", fails);
+            exit(0);
         }
         else if (!strcmp(testMode, "allytest")) {
             int fails = 0;
@@ -1174,10 +1214,10 @@ int main(void) {
             gfx_present();
             continue;
         }
-        bool overlay = G.paused || G.buffPick || G.codexOpen || G.devOpen;
+        bool overlay = G.paused || G.buffPick || G.codexOpen || G.upgOpen || G.devOpen;
         if (G.state == ST_PLAY || G.state == ST_LOBBY) {
             handle_codes();
-            if (IsKeyPressed(KEY_ESCAPE) && !G.codexOpen && !G.devOpen && !G.buffPick && !G.paused) {
+            if (IsKeyPressed(KEY_ESCAPE) && !G.codexOpen && !G.upgOpen && !G.devOpen && !G.buffPick && !G.paused) {
                 G.paused = true;
                 G.openT = gtime;
                 sfx(S_pause_in, 0.5f, 1.f);
@@ -1210,6 +1250,7 @@ int main(void) {
             }
             if (G.buffPick) ui_buffpick();
             if (G.codexOpen) ui_codex();
+            if (G.upgOpen) ui_upgrade();
             if (G.devOpen) ui_dev();
             if (G.paused) ui_pause();
             if (upd_state() == U_READY && G.state == ST_LOBBY) text("Update downloaded - it installs on the title screen or next launch", 6, VH - 24, 10, rgba(120, 220, 120, 255));

@@ -223,7 +223,7 @@ void player_weapon_update(float dt) {
     P.recoil *= powf(0.0005f, dt);
     P.offRecoil *= powf(0.0005f, dt);
     if (P.meleeT > 0) P.meleeT -= dt;
-    bool canFire = !G.paused && !G.buffPick && !G.codexOpen && !G.devOpen && G.fade <= 0.01f && P.freezeT <= 0;
+    bool canFire = !G.paused && !G.buffPick && !G.codexOpen && !G.upgOpen && !G.devOpen && G.fade <= 0.01f && P.freezeT <= 0;
     extern bool testFire, testRelease;
     bool held = canFire && (IsMouseButtonDown(MOUSE_BUTTON_LEFT) || (testFire && !testRelease));
     bool released = canFire && (IsMouseButtonReleased(MOUSE_BUTTON_LEFT) || (testFire && testRelease));

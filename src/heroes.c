@@ -111,15 +111,53 @@ float player_rate_mult(void) {
     return m;
 }
 
+static const int HUP_COST[HERO_MAXLV + 1] = {0, 200, 400, 650, 1000, 1400, 1900, 2500, 0};
+static const char *const HUP_DESC[HERO_MAXLV + 1] = {"", "", "+1 max HP", "+1 max armor", "+30 max energy", "+5% crit chance", "+1 max HP", "Skill 15% faster", "+1 armor, +30 energy"};
+
+int hero_lv(int h) {
+    int l = h >= 0 && h < NHERO ? SD.heroLv[h] : 1;
+    return l < 1 ? 1 : l > HERO_MAXLV ? HERO_MAXLV : l;
+}
+int hero_up_cost(int lv) { return lv >= 1 && lv < HERO_MAXLV ? HUP_COST[lv] : 0; }
+const char *hero_up_desc(int lv) { return lv >= 2 && lv <= HERO_MAXLV ? HUP_DESC[lv] : ""; }
+
+void hero_stats(int h, int lv, int *hp, int *armor, int *energy, int *crit, float *cd) {
+    const HeroDef *d = &HDEF[h];
+    *hp = d->hp + (lv >= 2) + (lv >= 6);
+    *armor = d->armor + (lv >= 3) + (lv >= 8);
+    *energy = d->energy + (lv >= 4 ? 30 : 0) + (lv >= 8 ? 30 : 0);
+    *crit = d->crit + (lv >= 5 ? 5 : 0);
+    *cd = d->skillCd * (lv >= 7 ? 0.85f : 1.f);
+}
+
+float hero_cd(void) {
+    int hp, ar, en, cr;
+    float cd;
+    hero_stats(P.hero, hero_lv(P.hero), &hp, &ar, &en, &cr, &cd);
+    return cd;
+}
+
+bool hero_upgrade(int h) {
+    int lv = hero_lv(h), c = hero_up_cost(lv);
+    if (lv >= HERO_MAXLV || SD.gems < c) return false;
+    SD.gems -= c;
+    SD.heroLv[h] = lv + 1;
+    save_write();
+    return true;
+}
+
 void player_reset(int hero, bool keepRun) {
     const HeroDef *h = &HDEF[hero];
     if (!keepRun) {
         memset(&P, 0, sizeof P);
         P.hero = hero;
-        P.hpMax = P.hp = h->hp;
-        P.armorMax = P.armor = h->armor;
-        P.energyMax = P.energy = h->energy;
-        P.crit = h->crit;
+        int hp, ar, en, cr;
+        float cd;
+        hero_stats(hero, hero_lv(hero), &hp, &ar, &en, &cr, &cd);
+        P.hpMax = P.hp = hp;
+        P.armorMax = P.armor = ar;
+        P.energyMax = P.energy = en;
+        P.crit = cr;
         P.wpn[0] = weapon_by_name(h->startWeapon);
         P.wcount = 1;
         P.wcur = 0;
@@ -146,8 +184,9 @@ void player_reset(int hero, bool keepRun) {
 
 float skill_cd_frac(void) {
     const HeroDef *h = &HDEF[P.hero];
-    if (P.hero == 1) return P.skillCharges > 0 ? 0 : clampf(P.skillCd / h->skillCd, 0, 1);
-    return clampf(P.skillCd / h->skillCd, 0, 1);
+    (void)h;
+    if (P.hero == 1) return P.skillCharges > 0 ? 0 : clampf(P.skillCd / hero_cd(), 0, 1);
+    return clampf(P.skillCd / hero_cd(), 0, 1);
 }
 
 static float cd_mult(void) {
@@ -164,7 +203,7 @@ void skill_use(void) {
     if (P.hero == 1) {
         if (P.skillCharges <= 0 || P.dodgeT > 0) return;
         P.skillCharges--;
-        if (P.skillCd <= 0) P.skillCd = h->skillCd;
+        if (P.skillCd <= 0) P.skillCd = hero_cd();
         Vector2 d = P.vel;
         if (Vector2Length(d) < 5) d = vpolar(P.aim, 1);
         P.dodgeDir = Vector2Normalize(d);
@@ -173,7 +212,7 @@ void skill_use(void) {
         return;
     }
     if (P.skillCd > 0) return;
-    P.skillCd = h->skillCd * cd_mult();
+    P.skillCd = hero_cd() * cd_mult();
     sfx(S_skill, 0.6f, 1.f);
     switch (P.hero) {
     case 0:
@@ -272,7 +311,7 @@ void skill_update(float dt) {
     if (P.hero == 1) {
         if (P.skillCharges < 2) {
             P.skillCd -= dt / cd_mult();
-            if (P.skillCd <= 0) { P.skillCharges++; P.skillCd = P.skillCharges < 2 ? h->skillCd : 0; }
+            if (P.skillCd <= 0) { P.skillCharges++; P.skillCd = P.skillCharges < 2 ? hero_cd() : 0; }
         } else P.skillCd = 0;
     } else if (P.skillCd > 0) P.skillCd -= dt;
     if (P.skillT > 0) {
@@ -358,7 +397,11 @@ static void interact(void) {
         case PR_HERO: {
             int h = pr->sub;
             if (SD.unlocked & (1u << h)) {
-                if (P.hero != h) {
+                if (P.hero == h) {
+                    G.upgOpen = 1;
+                    G.openT = gtime;
+                    sfx(S_pause_in, 0.5f, 1.f);
+                } else {
                     SD.hero = h;
                     Vector2 pp = P.pos;
                     player_reset(h, false);
@@ -388,7 +431,7 @@ static void interact(void) {
 void player_update(float dt) {
     const HeroDef *h = &HDEF[P.hero];
     if (P.dead) { P.deadT += dt; return; }
-    bool input = !G.paused && !G.buffPick && !G.codexOpen && !G.devOpen && G.fade <= 0.01f;
+    bool input = !G.paused && !G.buffPick && !G.codexOpen && !G.upgOpen && !G.devOpen && G.fade <= 0.01f;
     Vector2 mv = {0, 0};
     if (input) {
         if (IsKeyDown(KEY_W) || IsKeyDown(KEY_UP)) mv.y -= 1;
