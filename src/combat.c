@@ -81,11 +81,16 @@ void apply_status(Enemy *e, int elem, float power) {
     }
 }
 
-static void boss_death(Enemy *e) {
+static void boss_death(Enemy *dead) {
+    Enemy boss = *dead, *e = &boss;
     int ri = e->room;
     G.bossKills++;
-    for (int i = 0; i < MAX_EN; i++)
-        if (en[i].on && en[i].room == ri && &en[i] != e) { en[i].hp = 0; kill_enemy(&en[i]); }
+    for (int pass = 0; pass < 4; pass++) {
+        bool any = false;
+        for (int i = 0; i < MAX_EN; i++)
+            if (en[i].on && en[i].room == ri) { en[i].hp = 0; kill_enemy(&en[i]); any = true; }
+        if (!any) break;
+    }
     bullets_clear(true);
     for (int k = 0; k < 6; k++) {
         Vector2 p = {e->pos.x + frange(-20, 20), e->pos.y + frange(-24, 8)};
@@ -103,17 +108,22 @@ static void boss_death(Enemy *e) {
         G.doomRoom = ar + 1;
         G.doomChest = true;
         doom_reward(ri, true);
+        if (ar == 2) {
+            G.blessOwed = 2;
+            G.blessOf = 2;
+            G.blessT = 1.6f;
+        }
     } else {
         chest_add(CH_BOSS, (Vector2){c.x - 24, c.y + 10}, ri);
         for (int i = 0; i < MAX_PROP; i++)
             if (!props[i].on) { props[i] = (Prop){true, PR_PORTAL, 1, 0, ri, {c.x + 24, c.y + 10}, 0, false}; break; }
     }
     coins_burst(e->pos, 14 + G.area * 6);
-    energy_burst(e->pos, 10);
+    energy_refill_drop(e->pos, false);
     pickup_add(PK_HP_L, (Vector2){e->pos.x + 10, e->pos.y}, 0);
     music_play(MU_TRACK(curBiome, (G.musShift[G.area] + G.level + 1 + (ar > 0 ? ar : 0)) % 3), 2.0f);
     sfx(S_fanfare, 0.7f, 1.f);
-    if (ar == 2) ui_banner("DUNGEON CLEARED", "loot the Doom chest, then dive deeper");
+    if (ar == 2) ui_banner("DUNGEON CLEARED", "2 blessings, a Doom chest, then dive deeper");
     else if (ar >= 0) ui_banner("GUARDIAN DEFEATED", "a Doom chest has appeared");
     else ui_banner("GUARDIAN DEFEATED", "a portal has opened");
     G.bossIdx = -1;

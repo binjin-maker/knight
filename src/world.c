@@ -650,7 +650,9 @@ void world_gen_doom(void) {
     }
     for (int k = 0; k < 3; k++) {
         int i = add_room(px[k], py[k], R_BOSS);
-        rooms[i].biome = k == 0 ? rand() % 2 : k == 1 ? 2 + rand() % 3 : 5 + rand() % 3;
+        int lo = k == 0 ? 0 : k == 1 ? 2 : 5, n = k == 0 ? 2 : 3, b;
+        do b = lo + rand() % n; while (b == G.doomPrev[k]);
+        rooms[i].biome = b;
         G.doomArena[k] = i;
         G.biome[k] = rooms[i].biome;
     }
@@ -895,6 +897,14 @@ static void spawn_wave(int ri) {
 }
 
 void world_update(float dt) {
+    if (G.blessOwed > 0 && !G.buffPick && !P.dead) {
+        G.blessT -= dt;
+        if (G.blessT <= 0) {
+            G.blessOwed--;
+            buff_pick_roll();
+            run_write();
+        }
+    }
     int ri = room_of(P.pos);
     G.curRoom = ri;
     if (ri < 0) return;

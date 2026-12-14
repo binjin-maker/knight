@@ -62,6 +62,7 @@ void game_start_run(void) {
     if (runSaved) run_abandon_saved();
     memset(G.buffs, 0, sizeof G.buffs);
     G.mode = MODE_RUN;
+    G.blessOwed = G.blessOf = 0;
     G.area = 0;
     G.level = 0;
     G.kills = G.bossKills = G.chestsOpened = 0;
@@ -92,6 +93,8 @@ void game_start_doom(void) {
     G.doomRoom = 0;
     G.doomChest = false;
     G.doomPace = 1;
+    G.doomPrev[0] = G.doomPrev[1] = G.doomPrev[2] = -1;
+    G.blessOwed = G.blessOf = 0;
     G.area = 0;
     G.level = 4;
     G.kills = G.bossKills = G.chestsOpened = 0;
@@ -112,7 +115,7 @@ void game_start_doom(void) {
     run_write();
 }
 
-static float doom_pace(int dun) { return fminf(1.f + 0.1f * (dun - 1), 1.5f); }
+static float doom_pace(int dun) { return fminf(1.f + 0.1f * (dun - 1), 1.6f); }
 
 bool game_continue_run(void) {
     RunSave r;
@@ -126,6 +129,10 @@ bool game_continue_run(void) {
     G.doomRoom = r.droom;
     G.doomChest = r.dchest;
     G.doomPace = doom_pace(G.doomDun);
+    for (int k = 0; k < 3; k++) G.doomPrev[k] = r.dprev[k];
+    G.blessOwed = r.bless < 0 ? 0 : r.bless > 2 ? 2 : r.bless;
+    G.blessOf = r.blessOf;
+    G.blessT = 0.6f;
     G.kills = r.kills;
     G.bossKills = r.bossKills;
     G.chestsOpened = r.chests;
@@ -171,6 +178,7 @@ bool game_continue_run(void) {
 
 void game_next_level(void) {
     if (G.mode == MODE_DOOM) {
+        for (int k = 0; k < 3; k++) G.doomPrev[k] = rooms[G.doomArena[k]].biome;
         G.doomDun++;
         G.doomRoom = 0;
         G.doomChest = false;
@@ -181,7 +189,6 @@ void game_next_level(void) {
         world_gen_doom();
         level_banner();
         pick_music();
-        buff_pick_roll();
         if (G.doomDun > SD.bestDoom) SD.bestDoom = G.doomDun;
         run_write();
         return;
@@ -208,6 +215,7 @@ void game_next_level(void) {
 
 void game_to_lobby(void) {
     G.mode = MODE_RUN;
+    G.blessOwed = G.blessOf = 0;
     world_gen_lobby();
     player_reset(SD.hero, false);
     Vector2 c = room_center(0);
@@ -632,6 +640,7 @@ int main(void) {
                 game_start_doom();
                 G.buffPick = false;
                 G.devGod = 1;
+                if (b & 1) P.energyMax += 100;
                 int ri = G.doomArena[0];
                 rooms[ri].biome = b;
                 Vector2 c = room_center(ri);
@@ -639,26 +648,41 @@ int main(void) {
                 for (int f = 0; f < 70; f++) world_update(1.f / 60);
                 if (G.bossIdx < 0) { printf("enragetest %d: no boss FAIL\n", b); fails++; continue; }
                 Enemy *e = &en[G.bossIdx];
-                int before = 0, after = 0, later = 0;
-                for (int i = 0; i < MAX_PICK; i++) before += pick[i].on && pick[i].kind == PK_ENERGY;
+                int n0 = 0, v0 = 0, n1 = 0, v1 = 0, later = 0;
+                for (int i = 0; i < MAX_PICK; i++) if (pick[i].on && pick[i].kind == PK_ENERGY) { n0++; v0 += pick[i].val; }
                 P.pos = (Vector2){c.x - (rooms[ri].w / 2 - 2) * TILE, c.y - (rooms[ri].h / 2 - 2) * TILE};
                 e->hp = e->hpMax * 0.49f;
                 enemies_update(1.f / 60);
-                for (int i = 0; i < MAX_PICK; i++) after += pick[i].on && pick[i].kind == PK_ENERGY;
+                for (int i = 0; i < MAX_PICK; i++) if (pick[i].on && pick[i].kind == PK_ENERGY) { n1++; v1 += pick[i].val; }
                 Vector2 bp = e->pos;
                 for (int f = 0; f < 120; f++) { pickups_update(1.f / 60); if (f % 30 == 0) e->hp = e->hpMax * (0.45f - f * 0.001f); enemies_update(1.f / 60); }
                 float sum = 0, mx = 0;
-                int inRoom = 0;
+                int inRoom = 0, vl = 0;
                 for (int i = 0; i < MAX_PICK; i++)
                     if (pick[i].on && pick[i].kind == PK_ENERGY) {
                         later++;
+                        vl += pick[i].val;
                         float d = vdist(pick[i].pos, bp);
                         sum += d;
                         if (d > mx) mx = d;
                         inRoom += room_of(pick[i].pos) == ri && !solid_at(pick[i].pos.x, pick[i].pos.y);
                     }
-                bool ok = after - before == 30 && later <= after && later >= after - 6 && inRoom == later && e->phase == 1 && sum / (later ? later : 1) > 35;
-                printf("enragetest %-14s: +%d energy orbs, %d still on floor, avg spread %.0fpx max %.0fpx, %d in-room -> %s\n", EDEF[e->type].name, after - before, later, sum / (later ? later : 1), mx, inRoom, ok ? "OK" : "FAIL");
+                int ph = e->phase, etype = e->type;
+                for (int t = 0; t < 40; t++)
+                    if ((EDEF[t].flags & EF_SPLIT) && !(EDEF[t].flags & EF_MINION)) {
+                        for (int k = 0; k < 3; k++) enemy_spawn(t, (Vector2){e->pos.x + 30 * (k - 1), e->pos.y + 30}, ri, false);
+                        break;
+                    }
+                e->hp = 0;
+                kill_enemy(e);
+                int alive = 0;
+                for (int i = 0; i < MAX_EN; i++) alive += en[i].on && en[i].room == ri;
+                int vd = 0;
+                for (int i = 0; i < MAX_PICK; i++) if (pick[i].on && pick[i].kind == PK_ENERGY) vd += pick[i].val;
+                vd -= vl;
+                bool ok = v1 - v0 >= P.energyMax && inRoom == later && ph == 1 && sum / (later ? later : 1) > 35 && vd >= P.energyMax && !alive;
+                printf("enragetest %-14s: max energy %d | enrage drops %d orbs = %d energy, spread avg %.0fpx max %.0fpx, %d/%d in-room | death drops %d energy, %d left alive -> %s\n",
+                       EDEF[etype].name, P.energyMax, n1 - n0, v1 - v0, sum / (later ? later : 1), mx, inRoom, later, vd, alive, ok ? "OK" : "FAIL");
                 if (!ok) fails++;
                 game_over(false);
             }
@@ -685,13 +709,15 @@ int main(void) {
                        cnt[2] * 100 / tot, cnt[3] * 100 / tot, cnt[4] * 100 / tot, cnt[0] + cnt[1] + cnt[5], dupes, withLeg * 100.f / N);
                 if (cnt[0] + cnt[1] + cnt[5] || dupes || cnt[2] < cnt[3] || cnt[3] < cnt[4]) fails++;
             }
-            for (int trial = 0; trial < 8; trial++) {
+            int repeats = 0, hopsDone = 0;
+            for (int trial = 0; trial < 10; trial++) {
                 SD.hero = trial % 3;
                 game_start_doom();
                 buff_take(G.buffChoice[0]);
                 G.devGod = 1;
-                int hops = trial / 4, clear = trial % 4;
+                int hops = trial < 4 ? 0 : trial < 8 ? 1 : 3, clear = trial % 4;
                 bool openChest = trial % 2 == 0;
+                int pendingMode = trial == 3 ? 1 : trial == 7 ? 2 : 0;
                 for (int h = 0; h <= hops; h++) {
                     int want = h < hops ? 3 : clear;
                     for (int k = 0; k < want; k++) {
@@ -702,14 +728,14 @@ int main(void) {
                         if (G.bossIdx < 0) { printf("doomtest %d: boss did not spawn in arena %d FAIL\n", trial, k); fails++; break; }
                         Enemy *e = &en[G.bossIdx];
                         int bt = boss_type_for(rooms[ri].biome);
-                        float want_hp = EDEF[bt].hp * (1.f + 0.45f * (G.doomDun - 1));
+                        float want_hp = EDEF[bt].hp * powf(1.35f, (float)(G.doomDun - 1));
                         bool bok = e->type == bt && fabsf(e->hpMax - want_hp) < 1 && rooms[ri].state == 1 && curBiome == rooms[ri].biome && G.area == biome_area(rooms[ri].biome);
                         e->hp = 0;
                         kill_enemy(e);
                         int dc = 0;
                         for (int i = 0; i < MAX_CHEST; i++) dc += chests[i].on && chests[i].kind == CH_DOOM && !chests[i].open;
-                        bok = bok && G.doomRoom == k + 1 && G.doomChest && dc == 1 && rooms[ri].state == 2;
-                        if (!bok) { printf("doomtest %d: arena %d kill/reward state wrong (doomRoom %d chest %d dc %d) FAIL\n", trial, k, G.doomRoom, G.doomChest, dc); fails++; }
+                        bok = bok && G.doomRoom == k + 1 && G.doomChest && dc == 1 && rooms[ri].state == 2 && G.blessOwed == (k == 2 ? 2 : 0);
+                        if (!bok) { printf("doomtest %d: arena %d kill/reward state wrong (doomRoom %d chest %d dc %d bless %d) FAIL\n", trial, k, G.doomRoom, G.doomChest, dc, G.blessOwed); fails++; }
                         if (openChest || k < want - 1 || h < hops) {
                             int before = 0, after = 0;
                             for (int i = 0; i < MAX_FW; i++) before += fw[i].on;
@@ -717,13 +743,34 @@ int main(void) {
                             for (int i = 0; i < MAX_FW; i++) after += fw[i].on;
                             if (after - before != 4 || G.doomChest) { printf("doomtest %d: chest gave %d weapons FAIL\n", trial, after - before); fails++; }
                         }
+                        bool lastOfRun = h == hops && k == want - 1;
+                        if (k == 2 && !(lastOfRun && pendingMode)) {
+                            int nb0 = 0, nb1 = 0;
+                            for (int b = 0; b < NBUFF; b++) nb0 += G.buffs[b] > 0;
+                            int f = 0;
+                            while (!G.buffPick && f++ < 200) world_update(1.f / 60);
+                            bool p1 = G.buffPick && G.blessOwed == 1 && G.blessOf == 2 && f > 80;
+                            buff_take(G.buffChoice[2]);
+                            bool p2 = G.buffPick && G.blessOwed == 0 && G.blessOf == 2;
+                            buff_take(G.buffChoice[0]);
+                            for (int b = 0; b < NBUFF; b++) nb1 += G.buffs[b] > 0;
+                            if (!p1 || !p2 || G.buffPick || G.blessOf != 0 || nb1 - nb0 != 2) { printf("doomtest %d: double blessing wrong (p1 %d p2 %d after %d frames, +%d buffs) FAIL\n", trial, p1, p2, f, nb1 - nb0); fails++; }
+                        }
+                        if (lastOfRun && pendingMode == 2) {
+                            int f = 0;
+                            while (!G.buffPick && f++ < 200) world_update(1.f / 60);
+                        }
                     }
                     if (h < hops) {
                         bool portal = false;
                         for (int i = 0; i < MAX_PROP; i++) portal |= props[i].on && props[i].kind == PR_PORTAL && props[i].room == G.doomArena[2];
                         if (!portal) { printf("doomtest %d: no exit portal after arena 3 FAIL\n", trial); fails++; }
+                        int prev[3];
+                        for (int k = 0; k < 3; k++) prev[k] = rooms[G.doomArena[k]].biome;
                         game_next_level();
-                        if (G.buffPick) buff_take(G.buffChoice[1]);
+                        hopsDone++;
+                        for (int k = 0; k < 3; k++) repeats += rooms[G.doomArena[k]].biome == prev[k];
+                        if (G.buffPick) { printf("doomtest %d: unexpected blessing at dungeon start FAIL\n", trial); fails++; buff_take(G.buffChoice[1]); }
                     }
                 }
                 bool biomesOk = rooms[G.doomArena[0]].biome <= 1 && rooms[G.doomArena[1]].biome >= 2 && rooms[G.doomArena[1]].biome <= 4 && rooms[G.doomArena[2]].biome >= 5;
@@ -748,15 +795,25 @@ int main(void) {
                 for (int i = 0; i < MAX_PROP; i++) portals += props[i].on && props[i].kind == PR_PORTAL;
                 int cleared = 0;
                 for (int k = 0; k < 3; k++) cleared += rooms[G.doomArena[k]].state == 2;
+                bool pickSame = G.buffPick == g0.buffPick && (!G.buffPick || !memcmp(G.buffChoice, g0.buffChoice, sizeof G.buffChoice));
+                bool blessSame = G.blessOwed == g0.blessOwed && G.blessOf == g0.blessOf && !memcmp(G.doomPrev, g0.doomPrev, sizeof G.doomPrev);
                 bool same = ok && G.mode == MODE_DOOM && h2 == hsh && G.doomDun == g0.doomDun && G.doomRoom == g0.doomRoom && G.doomChest == g0.doomChest &&
                             dc == (g0.doomChest ? 1 : 0) && portals == (g0.doomRoom == 3) && cleared == g0.doomRoom && room_of(P.pos) == expectRoom &&
-                            P.hp == p0.hp && P.gold == p0.gold && P.wcount == p0.wcount && G.bossKills == g0.bossKills && !memcmp(G.buffs, g0.buffs, sizeof G.buffs) && biomesOk;
-                printf("doomtest %d: dungeon %d cleared %d chest %d | map-same %d biomes-ok %d portal %d room-ok %d -> %s   [%s]\n", trial, G.doomDun, G.doomRoom, G.doomChest,
-                       h2 == hsh, biomesOk, portals, room_of(P.pos) == expectRoom, same ? "OK" : "FAIL", runLabel);
+                            P.hp == p0.hp && P.gold == p0.gold && P.wcount == p0.wcount && G.bossKills == g0.bossKills && !memcmp(G.buffs, g0.buffs, sizeof G.buffs) && biomesOk && pickSame && blessSame;
+                if (pendingMode == 1) {
+                    int f = 0;
+                    while (!G.buffPick && f++ < 100) world_update(1.f / 60);
+                    same = same && G.buffPick && G.blessOwed == 1;
+                }
+                printf("doomtest %d: dungeon %d cleared %d chest %d bless-owed %d pick-open %d | map-same %d biomes-ok %d portal %d room-ok %d pick/bless-same %d/%d -> %s   [%s]\n", trial, G.doomDun, G.doomRoom, G.doomChest,
+                       g0.blessOwed, g0.buffPick, h2 == hsh, biomesOk, portals, room_of(P.pos) == expectRoom, pickSame, blessSame, same ? "OK" : "FAIL", runLabel);
                 if (!same) fails++;
                 game_over(false);
                 if (runSaved) { printf("doomtest %d: save not deleted on death FAIL\n", trial); fails++; }
             }
+            printf("doomtest: boss repeats across %d dungeon transitions: %d\n", hopsDone, repeats);
+            if (repeats) fails++;
+            for (int d = 1; d <= 8; d++) printf("  dungeon %d: guardian HP x%.2f, speed x%.2f\n", d, powf(1.35f, (float)(d - 1)), fminf(1.f + 0.1f * (d - 1), 1.6f));
             printf("doomtest: %d failures, best doom %d\n", fails, SD.bestDoom);
             exit(0);
         }
@@ -884,7 +941,7 @@ int main(void) {
                 G.doomDun = dn;
                 G.doomRoom = cl;
                 G.doomChest = cl > 0;
-                G.doomPace = fminf(1.f + 0.1f * (dn - 1), 1.5f);
+                G.doomPace = fminf(1.f + 0.1f * (dn - 1), 1.6f);
                 srand(G.levelSeed);
                 world_gen_doom();
                 doom_restore();

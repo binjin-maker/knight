@@ -10,7 +10,7 @@
 #include "assets_gen.h"
 #include "weapons_gen.h"
 
-#define GAME_VERSION "1.0.8"
+#define GAME_VERSION "1.0.9"
 #define TILE 16
 #define MAP_W 176
 #define MAP_H 176
@@ -234,9 +234,11 @@ typedef struct {
     int statueBonus;
     float openT;
     unsigned levelSeed;
-    int mode, doomDun, doomRoom, doomArena[3];
+    int mode, doomDun, doomRoom, doomArena[3], doomPrev[3];
     bool doomChest;
     float doomPace;
+    int blessOwed, blessOf;
+    float blessT, buffOpenT;
 } Game;
 
 typedef struct {
@@ -260,7 +262,7 @@ typedef struct {
     int buffs[NBUFF];
     bool pick;
     int pickc[3];
-    int mode, dun, droom;
+    int mode, dun, droom, bless, blessOf, dprev[3];
     bool dchest;
 } RunSave;
 
@@ -436,7 +438,7 @@ void pickups_draw(void);
 Pickup *pickup_add(int kind, Vector2 p, int val);
 void coins_burst(Vector2 p, int n);
 void energy_burst(Vector2 p, int n);
-void energy_spray(Vector2 p, int n);
+void energy_refill_drop(Vector2 p, bool wide);
 void chests_update(float dt);
 void chests_draw_one(Chest *c);
 int chest_add(int kind, Vector2 p, int room);

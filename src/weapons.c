@@ -488,14 +488,20 @@ void energy_burst(Vector2 p, int n) {
     for (int i = 0; i < n; i++) pickup_add(PK_ENERGY, p, 5);
 }
 
-void energy_spray(Vector2 p, int n) {
+void energy_refill_drop(Vector2 p, bool wide) {
+    int need = P.energyMax > 0 ? P.energyMax : 180;
+    int n = need / 5;
+    if (n < 24) n = 24;
+    if (n > 48) n = 48;
+    int val = (need + n - 1) / n;
+    if (val < 5) val = 5;
     float a0 = frange(0, 6.2832f);
     for (int i = 0; i < n; i++) {
-        Pickup *k = pickup_add(PK_ENERGY, p, 5);
+        Pickup *k = pickup_add(PK_ENERGY, p, val);
         if (!k) return;
-        k->vel = vpolar(a0 + i * 6.2832f / n + frange(-0.15f, 0.15f), frange(110, 320));
+        k->vel = vpolar(a0 + i * 6.2832f / n + frange(-0.2f, 0.2f), wide ? frange(110, 320) : frange(50, 170));
         k->z = 6;
-        k->vz = frange(110, 190);
+        k->vz = wide ? frange(110, 190) : frange(80, 150);
     }
 }
 

@@ -464,7 +464,7 @@ static void ai_update(Enemy *e, float dt) {
         e->aux[3] += dt;
         if (e->aux[3] >= 1.0f) { e->aux[1] = e->aux[1] * 0.4f + e->aux[2] * 0.6f; e->aux[2] = 0; e->aux[3] = 0; }
         break;
-    case AI_BOSS: boss_update(e, dt); break;
+    case AI_BOSS: boss_update(e, G.mode == MODE_DOOM ? dt * G.doomPace : dt); break;
     case AI_MELEE:
     case AI_SHIELD: {
         if (e->state == 0) {
@@ -756,7 +756,7 @@ static void boss_update(Enemy *e, float dt) {
         sfx(S_alarm, 0.4f, 1.2f);
         ui_banner(d->name, "is enraged!");
         bullets_clear(true);
-        energy_spray(e->pos, 30);
+        energy_refill_drop(e->pos, true);
         part_burst(e->pos, 36, 200, 0.7f, 2, rgba(110, 190, 255, 255), PA_SPARK);
         part_add(PA_RING, e->pos, (Vector2){0, 0}, 0.5f, 80, rgba(140, 210, 255, 255));
         sfx(S_energy, 0.7f, 0.7f);
@@ -765,7 +765,7 @@ static void boss_update(Enemy *e, float dt) {
     if (e->state == 0) {
         e->t += dt;
         if (kind != 0) emove(e, vpolar(a, d->speed * 0.5f), dt);
-        if (e->t * (G.mode == MODE_DOOM ? G.doomPace : 1.f) > (p2 ? 0.7f : 1.1f)) boss_pick(e, 4);
+        if (e->t > (p2 ? 0.7f : 1.1f)) boss_pick(e, 4);
         contact_damage(e);
         return;
     }
@@ -1165,7 +1165,7 @@ void boss_spawn(int room) {
     int i = enemy_spawn(type, c, room, false);
     if (i < 0) return;
     Enemy *e = &en[i];
-    float mult = ar >= 0 ? 1.f + 0.45f * (G.doomDun - 1) : 1.f;
+    float mult = ar >= 0 ? powf(1.35f, (float)(G.doomDun - 1)) : 1.f;
     e->hpMax = e->hp = EDEF[type].hp * mult;
     e->atkT = 1.5f;
     e->aim = angle_to(e->pos, P.pos);

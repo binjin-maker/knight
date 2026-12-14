@@ -490,9 +490,17 @@ void ui_pause(void) {
 void ui_buffpick(void) {
     DrawRectangle(0, 0, VW, VH, rgba(8, 4, 14, 160));
     text_csh("CHOOSE A BLESSING", VW / 2.f, VH * 0.2f, 20, UI_GOLD);
+    if (G.blessOf > 1) {
+        char b[64];
+        snprintf(b, sizeof b, "Dungeon cleared  -  blessing %d of %d", G.blessOf - G.blessOwed, G.blessOf);
+        text_csh(b, VW / 2.f, VH * 0.2f + 24, 10, rgba(130, 255, 150, 255));
+    }
+    G.buffOpenT += GetFrameTime();
+    bool ready = G.buffOpenT > 0.25f;
+    float pop = fminf(1, G.buffOpenT / 0.2f);
     float cw = fminf(130, (VW - 40) / 3.f), ch = 92;
     float total = cw * 3 + 16;
-    float x0 = VW / 2.f - total / 2, y = VH / 2.f - ch / 2;
+    float x0 = VW / 2.f - total / 2, y = VH / 2.f - ch / 2 + (1 - pop) * 14;
     for (int k = 0; k < 3; k++) {
         int b = G.buffChoice[k];
         float x = x0 + k * (cw + 8);
@@ -531,11 +539,11 @@ void ui_buffpick(void) {
         }
         if (li) text_csh(line, x + cw / 2, y + 52 + ln * 10 - (sel ? 3 : 0), 10, UI_DIM);
         line[0] = 0;
-        if (hv && IsMouseButtonPressed(MOUSE_BUTTON_LEFT)) buff_take(b);
+        if (ready && hv && IsMouseButtonPressed(MOUSE_BUTTON_LEFT)) { buff_take(b); return; }
         char kb[4] = {(char)('1' + k), 0};
         text_csh(kb, x + cw / 2, y + ch + 4, 10, UI_DIM);
     }
-    if (!G.buffPick) return;
+    if (!G.buffPick || !ready) return;
     if (IsKeyPressed(KEY_ONE)) buff_take(G.buffChoice[0]);
     else if (IsKeyPressed(KEY_TWO)) buff_take(G.buffChoice[1]);
     else if (IsKeyPressed(KEY_THREE)) buff_take(G.buffChoice[2]);

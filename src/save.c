@@ -78,6 +78,7 @@ void run_write(void) {
     fprintf(f, "hp=%d\nhpmax=%d\narmor=%d\narmormax=%d\nenergy=%d\nenergymax=%d\ncrit=%d\ngold=%d\ngoldtotal=%d\ncharges=%d\n",
             P.hp, P.hpMax, P.armor, P.armorMax, P.energy, P.energyMax, P.crit, P.gold, P.goldTotal, P.skillCharges);
     fprintf(f, "mode=%d\ndun=%d\ndroom=%d\ndchest=%d\n", G.mode, G.doomDun, G.doomRoom, G.doomChest ? 1 : 0);
+    fprintf(f, "bless=%d\nblessof=%d\ndprev=%d,%d,%d\n", G.blessOwed, G.blessOf, G.doomPrev[0], G.doomPrev[1], G.doomPrev[2]);
     fprintf(f, "wcur=%d\n", P.wcur);
     for (int k = 0; k < P.wcount && k < 3; k++) if (P.wpn[k] >= 0) fprintf(f, "wpn=%s\n", WDEF[P.wpn[k]].name);
     for (int i = 0; i < NBUFF; i++) if (G.buffs[i] > 0) fprintf(f, "buff=%s|%d\n", buff_name(i), G.buffs[i]);
@@ -92,6 +93,7 @@ void run_write(void) {
 
 bool run_read(RunSave *r) {
     memset(r, 0, sizeof *r);
+    r->dprev[0] = r->dprev[1] = r->dprev[2] = -1;
     r->hero = -1;
     FILE *f = fopen(run_file(), "r");
     if (!f) return false;
@@ -130,6 +132,9 @@ bool run_read(RunSave *r) {
         else if (!strcmp(line, "dun")) r->dun = iv;
         else if (!strcmp(line, "droom")) r->droom = iv;
         else if (!strcmp(line, "dchest")) r->dchest = iv != 0;
+        else if (!strcmp(line, "bless")) r->bless = iv;
+        else if (!strcmp(line, "blessof")) r->blessOf = iv;
+        else if (!strcmp(line, "dprev")) sscanf(v, "%d,%d,%d", &r->dprev[0], &r->dprev[1], &r->dprev[2]);
         else if (!strcmp(line, "wpn")) { int w = find_weapon(v); if (w >= 0 && r->wcount < 3) r->wpn[r->wcount++] = w; }
         else if (!strcmp(line, "buff")) {
             char *bar = strchr(v, '|');
