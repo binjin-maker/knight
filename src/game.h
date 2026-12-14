@@ -10,7 +10,7 @@
 #include "assets_gen.h"
 #include "weapons_gen.h"
 
-#define GAME_VERSION "1.0.7"
+#define GAME_VERSION "1.0.8"
 #define TILE 16
 #define MAP_W 176
 #define MAP_H 176
@@ -433,9 +433,10 @@ FloorWpn *fw_nearest(Vector2 p, float maxd);
 void player_take_weapon(FloorWpn *f);
 void pickups_update(float dt);
 void pickups_draw(void);
-void pickup_add(int kind, Vector2 p, int val);
+Pickup *pickup_add(int kind, Vector2 p, int val);
 void coins_burst(Vector2 p, int n);
 void energy_burst(Vector2 p, int n);
+void energy_spray(Vector2 p, int n);
 void chests_update(float dt);
 void chests_draw_one(Chest *c);
 int chest_add(int kind, Vector2 p, int room);

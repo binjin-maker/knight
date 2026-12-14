@@ -756,6 +756,10 @@ static void boss_update(Enemy *e, float dt) {
         sfx(S_alarm, 0.4f, 1.2f);
         ui_banner(d->name, "is enraged!");
         bullets_clear(true);
+        energy_spray(e->pos, 30);
+        part_burst(e->pos, 36, 200, 0.7f, 2, rgba(110, 190, 255, 255), PA_SPARK);
+        part_add(PA_RING, e->pos, (Vector2){0, 0}, 0.5f, 80, rgba(140, 210, 255, 255));
+        sfx(S_energy, 0.7f, 0.7f);
         if (kind == 7 || kind == 5 || kind == 6) music_play(MU_BOSS3B, 1.5f);
     }
     if (e->state == 0) {

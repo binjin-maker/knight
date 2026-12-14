@@ -626,6 +626,45 @@ int main(void) {
             if (getenv("KS_PXY")) { float dx = 0, dy = 0; sscanf(getenv("KS_PXY"), "%f,%f", &dx, &dy); P.pos.x += dx; P.pos.y += dy; update_camera(0, true); }
             if (strstr(testMode, "hero")) { for (int i = 0; i < MAX_PROP; i++) if (props[i].on && props[i].kind == PR_HERO && props[i].sub == 4) { P.pos = props[i].pos; P.pos.y += 12; } update_camera(0, true); }
         }
+        else if (!strcmp(testMode, "enragetest")) {
+            int fails = 0;
+            for (int b = 0; b < NBIOME; b++) {
+                game_start_doom();
+                G.buffPick = false;
+                G.devGod = 1;
+                int ri = G.doomArena[0];
+                rooms[ri].biome = b;
+                Vector2 c = room_center(ri);
+                P.pos = (Vector2){c.x, c.y + 70};
+                for (int f = 0; f < 70; f++) world_update(1.f / 60);
+                if (G.bossIdx < 0) { printf("enragetest %d: no boss FAIL\n", b); fails++; continue; }
+                Enemy *e = &en[G.bossIdx];
+                int before = 0, after = 0, later = 0;
+                for (int i = 0; i < MAX_PICK; i++) before += pick[i].on && pick[i].kind == PK_ENERGY;
+                P.pos = (Vector2){c.x - (rooms[ri].w / 2 - 2) * TILE, c.y - (rooms[ri].h / 2 - 2) * TILE};
+                e->hp = e->hpMax * 0.49f;
+                enemies_update(1.f / 60);
+                for (int i = 0; i < MAX_PICK; i++) after += pick[i].on && pick[i].kind == PK_ENERGY;
+                Vector2 bp = e->pos;
+                for (int f = 0; f < 120; f++) { pickups_update(1.f / 60); if (f % 30 == 0) e->hp = e->hpMax * (0.45f - f * 0.001f); enemies_update(1.f / 60); }
+                float sum = 0, mx = 0;
+                int inRoom = 0;
+                for (int i = 0; i < MAX_PICK; i++)
+                    if (pick[i].on && pick[i].kind == PK_ENERGY) {
+                        later++;
+                        float d = vdist(pick[i].pos, bp);
+                        sum += d;
+                        if (d > mx) mx = d;
+                        inRoom += room_of(pick[i].pos) == ri && !solid_at(pick[i].pos.x, pick[i].pos.y);
+                    }
+                bool ok = after - before == 30 && later <= after && later >= after - 6 && inRoom == later && e->phase == 1 && sum / (later ? later : 1) > 35;
+                printf("enragetest %-14s: +%d energy orbs, %d still on floor, avg spread %.0fpx max %.0fpx, %d in-room -> %s\n", EDEF[e->type].name, after - before, later, sum / (later ? later : 1), mx, inRoom, ok ? "OK" : "FAIL");
+                if (!ok) fails++;
+                game_over(false);
+            }
+            printf("enragetest: %d failures\n", fails);
+            exit(0);
+        }
         else if (!strcmp(testMode, "doomtest")) {
             int fails = 0;
             for (int dn = 1; dn <= 9; dn += 4) {
@@ -901,6 +940,7 @@ int main(void) {
         if (testMode) {
             testFrame++;
             if (strstr(testMode, "clean")) { G.bannerT = 0; G.msgT = 0; }
+            if (strstr(testMode, "enrage") && G.bossIdx >= 0 && en[G.bossIdx].phase == 0) en[G.bossIdx].hp = en[G.bossIdx].hpMax * 0.49f;
             static bool hidDone = false;
             bool anyReady = false;
             for (int i = 0; i < MAX_EN; i++) if (en[i].on && en[i].room == G.curRoom && en[i].spawnT <= 0 && !(EDEF[en[i].type].flags & (EF_BOSS | EF_DUMMY))) anyReady = true;

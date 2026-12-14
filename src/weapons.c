@@ -469,14 +469,15 @@ void player_take_weapon(FloorWpn *f) {
 void fws_draw(void) {}
 
 // ---------------------------------------------------------------- pickups
-void pickup_add(int kind, Vector2 p, int val) {
+Pickup *pickup_add(int kind, Vector2 p, int val) {
     for (int i = 0; i < MAX_PICK; i++) {
         if (pick[i].on) continue;
         float a = frange(0, 6.28f);
         float s = kind == PK_COIN || kind == PK_ENERGY ? frange(30, 90) : 20;
         pick[i] = (Pickup){true, kind, val, p, vpolar(a, s), frand(), 2, frange(60, 120), 0};
-        return;
+        return &pick[i];
     }
+    return NULL;
 }
 
 void coins_burst(Vector2 p, int n) {
@@ -485,6 +486,17 @@ void coins_burst(Vector2 p, int n) {
 
 void energy_burst(Vector2 p, int n) {
     for (int i = 0; i < n; i++) pickup_add(PK_ENERGY, p, 5);
+}
+
+void energy_spray(Vector2 p, int n) {
+    float a0 = frange(0, 6.2832f);
+    for (int i = 0; i < n; i++) {
+        Pickup *k = pickup_add(PK_ENERGY, p, 5);
+        if (!k) return;
+        k->vel = vpolar(a0 + i * 6.2832f / n + frange(-0.15f, 0.15f), frange(110, 320));
+        k->z = 6;
+        k->vz = frange(110, 190);
+    }
 }
 
 static bool potion_use(int kind) {
