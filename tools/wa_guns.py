@@ -663,7 +663,11 @@ def gatling(s, d):
     s.ell(-3, -2, 3, 5, motor)
     s.rect(0, -2, 10, 5, hm, glint=True)
     rows = {2: (0, 2), 3: (-1, 1, 3), 4: (-2, 0, 2, 4)}[nb]
-    for y in rows: s.rect(11, y, 10 + bl, y, bm, glint=True)
+    rp = getramp(bm)
+    tones = {2: (1, 3), 3: (0, 2, 3), 4: (0, 1, 2, 3)}[nb]
+    ph = d.get("spin", 0)
+    for i, y in enumerate(rows):
+        s.rect(11, y, 10 + bl, y, rp[tones[(i + ph) % nb]], style="flat")
     for x in (12, 11 + bl // 2, 9 + bl): s.rect(x, rows[0] - 1, x, rows[-1] + 1, d.get("clampm", hm))
     s.rect(10 + bl, rows[0] - 1, 10 + bl, rows[-1] + 1, d.get("clampm", hm))
     for y in rows: s.px(10 + bl, y, OUT)
@@ -696,7 +700,7 @@ def gatling(s, d):
         for y in rows: s.px(11 + bl // 3, y, GLOW["red"][1])
     if "jacket" in ex:
         s.rect(11, rows[0] - 1, 10 + bl, rows[-1] + 1, hm, glint=True)
-        for x in range(12, 9 + bl, 2): s.px(x, rows[0], OUT); s.px(x + 1, rows[-1], OUT)
+        for x in range(12 + ph % 2, 9 + bl, 2): s.px(x, rows[0], OUT); s.px(x + 1 - 2 * (ph % 2), rows[-1], OUT)
         s.rect(10 + bl, rows[1] if len(rows) > 2 else rows[0], 11 + bl, rows[1] if len(rows) > 2 else rows[0], bm)
 
 
@@ -855,8 +859,11 @@ def launcher(s, d):
             s.rect(L + 1, y0 + 1, L + 1, y0 + th - 1, OUT, style="flat")
         if k == "rpg":
             s.rect(6, 0, 12, 5, d.get("shieldm", "wood"), grain=True)
-            s.poly([(L + 1, 0), (L + 6, -1), (L + 10, 2), (L + 10, 3), (L + 6, 6), (L + 1, 5)], d.get("headm", "olive"), glint=True)
-            s.poly([(L + 10, 2), (L + 13, 2), (L + 13, 3), (L + 10, 3)], "red")
+            if d.get("empty"):
+                s.rect(L - 1, y0 - 1, L + 1, y0 + th + 1, m2); s.rect(L + 1, y0, L + 1, y0 + th, OUT, style="flat")
+            else:
+                s.poly([(L + 1, 0), (L + 6, -1), (L + 10, 2), (L + 10, 3), (L + 6, 6), (L + 1, 5)], d.get("headm", "olive"), glint=True)
+                s.poly([(L + 10, 2), (L + 13, 2), (L + 13, 3), (L + 10, 3)], "red")
             s.poly([(-1, 1), (-4, -1), (-4, 6), (-1, 4)], m1)
         if k == "doom":
             s.ell(L - 2, -3, L + 6, 8, "bone"); s.px(L + 1, 1, OUT); s.px(L + 4, 1, OUT); s.px(L + 1, 2, GLOW["red"][2]); s.px(L + 4, 2, GLOW["red"][2])

@@ -144,6 +144,7 @@ static void fire_shot(int wid, Vector2 hand, float aim, int face, float chargeK,
         if (w->flags & WF_BOUNCE) b->bounce = 2;
         if (buff_has(B_RICOCHET)) b->bounce += 1;
         if (w->flags & WF_BIG) b->r = 5;
+        if (w->proj == PJ_ARROW && w->pspr > 0) b->pspr = w->pspr;
         if (w->proj == PJ_FLAME) { b->r = 2; b->flags |= WF_PIERCE; }
         if (chargeK >= 0.99f) b->flags |= WF_PIERCE;
         if ((w->flags & (WF_ARC | WF_RAIN))) {
@@ -284,7 +285,7 @@ void player_weapon_update(float dt) {
             P.energy -= cost;
             fire_shot(wid, hand, P.aim, P.face, P.charge, false);
             P.charge = 0;
-            P.fireCd = 1.f / w->rate;
+            P.fireCd = P.lastCd = 1.f / w->rate;
         }
         if (!held) P.charge = fmaxf(0, P.charge - dt * 4);
         return;
@@ -302,6 +303,7 @@ void player_weapon_update(float dt) {
     if (w->flags & WF_SPIN) {
         if (held) P.spin = fminf(1, P.spin + dt * 1.4f);
         else P.spin = fmaxf(0, P.spin - dt * 2);
+        P.spinPh = fmodf(P.spinPh + dt * P.spin * 26, 120.f);
         rate *= 0.3f + 0.7f * P.spin;
     }
     if (P.burstLeft > 0) {
@@ -321,7 +323,7 @@ void player_weapon_update(float dt) {
             P.burstLeft = w->burst + (buff_has(B_COMBO) ? 1 : 0);
             P.burstT = 0;
         } else fire_shot(wid, hand, P.aim, P.face, -1, false);
-        P.fireCd = 1.f / rate;
+        P.fireCd = P.lastCd = 1.f / rate;
         if (P.dualWield) {
             int w2 = P.wcount > 1 ? P.wpn[(P.wcur + 1) % P.wcount] : wid;
             const WeaponDef *ww = &WDEF[w2];
@@ -361,6 +363,16 @@ static void draw_slash(void) {
     }
 }
 
+static int held_spr(int wid, bool off) {
+    const WeaponDef *w = &WDEF[wid];
+    if (!w->anim || w->afr < 0) return w->spr;
+    int f = 0;
+    if (w->flags & WF_SPIN) f = ((int)P.spinPh) % w->anim;
+    else if (w->cls == WC_BOW) f = off ? 0 : P.charge >= 0.6f ? 2 : P.charge > 0.03f ? 1 : 0;
+    else f = !off && P.lastCd > 0 && P.fireCd > P.lastCd * 0.45f ? 1 : 0;
+    return w->afr + (f < w->anim ? f : 0);
+}
+
 void player_weapon_draw(void) {
     if (P.wcount == 0) return;
     int wid = P.wpn[P.wcur];
@@ -385,10 +397,10 @@ void player_weapon_draw(void) {
         int w2 = P.wcount > 1 ? P.wpn[(P.wcur + 1) % P.wcount] : wid;
         Vector2 oh = {P.pos.x - P.face * 4.f, P.pos.y - 4.f};
         Vector2 orp = Vector2Subtract(oh, vpolar(angle_to(oh, mouseW), P.offRecoil));
-        spr_rot(WDEF[w2].spr, orp.x, orp.y, angle_to(oh, mouseW), flipY, WHITE);
+        spr_rot(held_spr(w2, true), orp.x, orp.y, angle_to(oh, mouseW), flipY, WHITE);
         spr(G_HAND, orp.x, orp.y, false, WHITE);
     }
-    spr_rot(w->spr, rp.x, rp.y, ang, flipY, WHITE);
+    spr_rot(held_spr(wid, false), rp.x, rp.y, ang, flipY, WHITE);
     spr(G_HAND, rp.x, rp.y, false, WHITE);
     if (P.charge > 0.05f) {
         Vector2 m = weapon_muzzle(wid, hand, P.aim, P.face);

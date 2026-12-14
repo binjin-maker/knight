@@ -10,7 +10,7 @@
 #include "assets_gen.h"
 #include "weapons_gen.h"
 
-#define GAME_VERSION "1.0.12"
+#define GAME_VERSION "1.0.13"
 #define TILE 16
 #define MAP_W 176
 #define MAP_H 176
@@ -93,6 +93,7 @@ typedef struct {
     int shieldBurstReady;
     float stepT;
     bool dualWield;
+    float spinPh, lastCd;
 } Player;
 
 typedef struct {
@@ -141,6 +142,7 @@ typedef struct {
     short hit[8];
     int nhit;
     int gen;
+    short pspr;
 } Bullet;
 
 typedef struct {

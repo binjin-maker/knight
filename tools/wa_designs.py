@@ -495,11 +495,63 @@ def special_marks(s, d):
         s.rect(s.grip[0] - 1, s.grip[1] - 1, s.grip[0], s.grip[1] + 1, "g:magenta", style="glow")
 
 
+def build_weapon(w, extra=None):
+    a, p, tier = resolve(w)
+    if a is None:
+        return None
+    if extra: p.update(extra)
+    s = Smith(w["name"])
+    ARCH[a](s, p)
+    special_marks(s, p)
+    if (w.get("elem") and w["name"] not in D and a not in ("staff", "bow")) or p.get("forceel"):
+        apply_element(s, w.get("elem"), p)
+    muz = s.muz
+    if p.get("empty") and a == "launcher": s.muz = (p.get("L", 16) + 1, s.muz[1])
+    apply_tier(s, tier, a)
+    s.muz = muz
+    if p.get("a"):
+        s.parts = [(pts, rp, st, gl, gr, p["a"]) for pts, rp, st, gl, gr, _ in s.parts]
+    return s
+
+
+def anim_frames(w):
+    a, p, tier = resolve(w)
+    if a == "gatling" and "spin" in w.get("flags", ""):
+        n = p.get("nb", 3)
+        return [dict(spin=k) for k in range(n)]
+    if a == "bow":
+        return [dict(draw=0), dict(draw=1), dict(draw=2)]
+    if a == "crossbow" or (a == "launcher" and p.get("kind") == "rpg"):
+        return [dict(empty=False), dict(empty=True)]
+    return []
+
+
+def render_anim(w):
+    frames = anim_frames(w)
+    if not frames: return []
+    ss = [build_weapon(w, f) for f in frames]
+    for s in ss: s.render()
+    bb = (min(s.bounds[0] for s in ss), min(s.bounds[1] for s in ss), max(s.bounds[2] for s in ss), max(s.bounds[3] for s in ss))
+    return [s.render(bb) for s in ss]
+
+
+def render_arrow(w):
+    a, p, tier = resolve(w)
+    if a == "bow":
+        dep = p.get("dep", 5)
+        return projectile_arrow(p, dep + 5 + dep + 2).render()
+    if a == "crossbow":
+        L = p.get("L", 15)
+        return projectile_arrow(p, L + 1, thick=2 if L >= 19 else 1, bolt=True).render()
+    return None
+
+
 def render_weapon(w):
     a, p, tier = resolve(w)
     s = Smith(w["name"])
     if a is None:
         return None
+    if a == "gatling": p["spin"] = 0
     ARCH[a](s, p)
     special_marks(s, p)
     if (w.get("elem") and w["name"] not in D and a not in ("staff", "bow")) or p.get("forceel"):

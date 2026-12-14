@@ -225,7 +225,7 @@ class Smith:
     def top(s, x, y, c):  # drawn after outline (glows sticking out, sparkles)
         s.after.append((x, y, col(c)))
 
-    def render(s):
+    def render(s, bbox=None):
         buf = {}
         for pts, rp, style, glint, grain, a in s.parts:
             for p, c in shade_part(pts, rp, style, glint, grain, s.seed).items():
@@ -246,8 +246,9 @@ class Smith:
                     buf[(x, y)] = OUT
         for x, y, c in s.after: buf[(x, y)] = c
         xs = [p[0] for p in buf]; ys = [p[1] for p in buf]
-        x0, y0 = min(xs), min(ys)
-        im = Image.new("RGBA", (max(xs) - x0 + 1, max(ys) - y0 + 1), (0, 0, 0, 0))
+        s.bounds = (min(xs), min(ys), max(xs), max(ys))
+        x0, y0, x1, y1 = bbox if bbox else s.bounds
+        im = Image.new("RGBA", (x1 - x0 + 1, y1 - y0 + 1), (0, 0, 0, 0))
         pp = im.load()
         for (x, y), c in buf.items(): pp[x - x0, y - y0] = c
         return im, (s.grip[0] - x0, s.grip[1] - y0), (s.muz[0] - x0, s.muz[1] - y0)

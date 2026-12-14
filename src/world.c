@@ -395,7 +395,7 @@ static void size_room(int i) {
     switch (r->type) {
     case R_COMBAT: w = 15 + 2 * irange(0, 3); h = 13 + 2 * irange(0, 2); break;
     case R_BOSS: w = 27; h = 23; break;
-    case R_SHOP: w = 13; h = 11; break;
+    case R_SHOP: w = G.mode == MODE_DOOM ? 19 : 13; h = 11; break;
     case R_LOBBY: w = 27; h = 17; break;
     default: break;
     }
@@ -479,6 +479,34 @@ static void populate_room(int i) {
         break;
     case R_SHOP: {
         r->rug = 2;
+        if (G.mode == MODE_DOOM) {
+            prop_add(PR_MERCHANT, 0, (Vector2){c.x, c.y - 30}, i, 0);
+            for (int k = -1; k <= 1; k += 2) {
+                prop_add(PR_DECOR, G_CANDLE, (Vector2){c.x + k * 60, c.y - 30}, i, 0);
+                prop_add(PR_DECOR, G_DOOMFIRE, (Vector2){c.x + k * 132, c.y - 52}, i, 0);
+            }
+            int disc = buff_has(B_HAGGLE) ? 70 : 100, dn = G.doomDun > 0 ? G.doomDun : 1;
+            int ws[3];
+            for (int k = 0; k < 3; k++) ws[k] = roll_weapon_doom(dn, ws, k);
+            float tot = 16;
+            for (int k = 0; k < 3; k++) tot += SPR[WDEF[ws[k]].spr].w;
+            float x = c.x - 54 + tot / 2;
+            for (int k = 0; k < 3; k++) {
+                float wd = SPR[WDEF[ws[k]].spr].w;
+                x -= wd / 2.f;
+                int price = (20 + WDEF[ws[k]].rar * 16 + (dn - 1) * 6) * disc / 100;
+                fw_drop(ws[k], (Vector2){roundf(x), c.y + 4}, price);
+                x -= wd / 2.f + 8;
+            }
+            int pks[4] = {PK_HP_L, PK_MIX, PK_EN_L, rand() % 2 ? PK_HP_L : PK_EN_L};
+            for (int q = 0; q < 4; q++)
+                for (int k = 0; k < MAX_PICK; k++)
+                    if (!pick[k].on) {
+                        pick[k] = (Pickup){true, pks[q], 0, {c.x + 18 + q * 24, c.y + 4}, {0, 0}, 0, 0, 0, (14 + (dn - 1) * 3) * disc / 100};
+                        break;
+                    }
+            break;
+        }
         prop_add(PR_MERCHANT, 0, (Vector2){c.x, c.y - 30}, i, 0);
         prop_add(PR_DECOR, G_CANDLE, (Vector2){c.x - 48, c.y - 30}, i, 0);
         prop_add(PR_DECOR, G_CANDLE, (Vector2){c.x + 48, c.y - 30}, i, 0);
@@ -627,12 +655,12 @@ void world_gen_doom(void) {
     reset_map();
     clear_entities();
     static const int DX[4] = {0, 1, 0, -1}, DY[4] = {-1, 0, 1, 0};
-    int px[3], py[3];
-    for (int tries = 0; tries < 200; tries++) {
+    int px[4], py[4];
+    for (int tries = 0; tries < 400; tries++) {
         px[0] = irange(0, GRID - 1);
         py[0] = irange(0, GRID - 1);
         bool ok = true;
-        for (int k = 1; k < 3 && ok; k++) {
+        for (int k = 1; k < 4 && ok; k++) {
             int dirs[4], nd = 0;
             for (int d = 0; d < 4; d++) {
                 int nx = px[k - 1] + DX[d], ny = py[k - 1] + DY[d];
@@ -648,19 +676,23 @@ void world_gen_doom(void) {
         }
         if (ok) break;
     }
+    int shop = add_room(px[0], py[0], R_SHOP);
     for (int k = 0; k < 3; k++) {
-        int i = add_room(px[k], py[k], R_BOSS);
+        int i = add_room(px[k + 1], py[k + 1], R_BOSS);
         int lo = k == 0 ? 0 : k == 1 ? 2 : 5, n = k == 0 ? 2 : 3, b;
         do b = lo + rand() % n; while (b == G.doomPrev[k]);
         rooms[i].biome = b;
         G.doomArena[k] = i;
         G.biome[k] = rooms[i].biome;
     }
+    rooms[shop].biome = rooms[G.doomArena[0]].biome;
     for (int i = 0; i < G.nrooms; i++) size_room(i);
     for (int i = 0; i < G.nrooms; i++) carve_room(i);
+    carve_corridor(shop, G.doomArena[0]);
     carve_corridor(G.doomArena[0], G.doomArena[1]);
     carve_corridor(G.doomArena[1], G.doomArena[2]);
     finish_map();
+    populate_room(shop);
     for (int y = 0; y < MAP_H; y++)
         for (int x = 0; x < MAP_W; x++) {
             if (tile[y][x] == T_VOID) continue;
@@ -674,21 +706,17 @@ void world_gen_doom(void) {
             tbio[y][x] = (unsigned char)rooms[best].biome;
         }
     tbioOn = true;
-    int a0 = G.doomArena[0];
-    Room *r = &rooms[a0];
-    int out = 0;
-    for (int k = 0; k < 4; k++)
-        if (r->link[k] == G.doomArena[1]) out = k;
-    Vector2 c = room_center(a0);
-    float ox = (r->w / 2 - 3) * TILE, oy = (r->h / 2 - 3) * TILE;
-    Vector2 sp = out == 0 ? (Vector2){c.x, c.y + oy} : out == 1 ? (Vector2){c.x - ox, c.y} : out == 2 ? (Vector2){c.x, c.y - oy} : (Vector2){c.x + ox, c.y};
-    r->seen = true;
+    Room *r = &rooms[shop];
+    Vector2 c = room_center(shop);
+    Vector2 sp = {c.x, c.y + 40};
+    r->seen = r->visited = true;
+    r->state = 2;
     for (int k = 0; k < 4; k++)
         if (r->link[k] >= 0) rooms[r->link[k]].seen = true;
-    G.startRoom = a0;
+    G.startRoom = shop;
     G.bossRoom = G.doomArena[2];
     G.exitRoom = -1;
-    G.curRoom = a0;
+    G.curRoom = shop;
     curBiome = r->biome;
     G.area = biome_area(curBiome);
     P.pos = sp;
@@ -1013,7 +1041,9 @@ void world_draw(void) {
         if (!rooms[i].rug) continue;
         Vector2 c = room_center(i);
         float oy = rooms[i].type == R_SHOP ? -10 : rooms[i].type == R_STATUE ? -14 : -12;
-        if (rooms[i].type == R_SHOP) {
+        if (rooms[i].type == R_SHOP && rooms[i].w >= 19) {
+            for (int k = 0; k < 4; k++) spr(G_RUG + rooms[i].rug - 1, c.x - 102 + k * 48 + (k >= 2 ? 12 : 0), c.y + oy, false, WHITE);
+        } else if (rooms[i].type == R_SHOP) {
             spr(G_RUG + rooms[i].rug - 1, c.x - 54, c.y + oy, false, WHITE);
             spr(G_RUG + rooms[i].rug - 1, c.x + 6, c.y + oy, false, WHITE);
         } else spr(G_RUG + rooms[i].rug - 1, c.x - 24, c.y + oy, false, WHITE);

@@ -635,6 +635,50 @@ int main(void) {
             if (getenv("KS_PXY")) { float dx = 0, dy = 0; sscanf(getenv("KS_PXY"), "%f,%f", &dx, &dy); P.pos.x += dx; P.pos.y += dy; update_camera(0, true); }
             if (strstr(testMode, "hero")) { for (int i = 0; i < MAX_PROP; i++) if (props[i].on && props[i].kind == PR_HERO && props[i].sub == 4) { P.pos = props[i].pos; P.pos.y += 12; } update_camera(0, true); }
         }
+        else if (!strcmp(testMode, "yetitest")) {
+            int fails = 0;
+            float dt = 1.f / 60;
+            int hitsNew = 0, hitsOld = 0, overl = 0, total = 0;
+            for (int dy = -26; dy <= 14; dy += 4)
+                for (int run = 0; run < 2; run++) {
+                    game_start_doom();
+                    G.buffPick = false;
+                    int ri = G.doomArena[0];
+                    rooms[ri].biome = 1;
+                    Vector2 c = room_center(ri);
+                    P.pos = (Vector2){c.x, c.y + 70};
+                    for (int f = 0; f < 70; f++) world_update(dt);
+                    Enemy *e = &en[G.bossIdx];
+                    e->pos = (Vector2){c.x - 120, c.y};
+                    P.pos = (Vector2){c.x - 40, c.y + dy};
+                    P.invT = 0;
+                    G.devGod = 0;
+                    P.hp = P.hpMax = 99;
+                    P.armor = P.armorMax = 0;
+                    e->state = 10; e->t = 0; e->iaux[2] = 0; e->aux[1] = 0;
+                    int hp0 = P.hp;
+                    bool locked = false, overlap = false;
+                    for (int f = 0; f < 120; f++) {
+                        Vector2 keep = P.pos;
+                        enemies_update(dt);
+                        P.pos = keep;
+                        if (e->iaux[2] == 2 && !locked) { locked = true; e->aux[2] = 0; }
+                        if (fabsf(P.pos.x - e->pos.x) < 16 + 5 && P.pos.y - 14 < e->pos.y && P.pos.y > e->pos.y - 31) overlap = true;
+                        if (e->iaux[2] != 2 && locked) break;
+                        if (P.invT > 0) P.invT = 0;
+                    }
+                    bool hit = P.hp < hp0;
+                    total++;
+                    hitsNew += hit;
+                    overl += overlap;
+                    hitsOld += abs(dy) < 18;
+                    if (overlap && !hit) { printf("yetitest dy %d: sprites overlapped but no hit FAIL\n", dy); fails++; }
+                    if (!overlap && hit && run == 0) printf("yetitest dy %d: hit without visual overlap\n", dy);
+                    game_over(false);
+                }
+            printf("yetitest: %d charges, visual overlaps %d, hits now %d (old circle would hit about %d) -> %d failures\n", total, overl, hitsNew, hitsOld, fails);
+            exit(0);
+        }
         else if (!strcmp(testMode, "herotest")) {
             int fails = 0;
             for (int h = 0; h < NHERO; h++) {
@@ -935,7 +979,7 @@ int main(void) {
                 unsigned hsh = 2166136261u;
                 for (int y = 0; y < MAP_H; y++) for (int x = 0; x < MAP_W; x++) { hsh ^= tile[y][x] * 31u + troom[y][x] * 7u + tbio_at(x, y) * 131u; hsh *= 16777619u; }
                 Player p0 = P; Game g0 = G;
-                int expectRoom = g0.doomRoom > 0 ? g0.doomArena[g0.doomRoom - 1] : g0.doomArena[0];
+                int expectRoom = g0.doomRoom > 0 ? g0.doomArena[g0.doomRoom - 1] : g0.startRoom;
                 game_to_lobby();
                 G.state = ST_TITLE;
                 bool ok = game_continue_run();
@@ -1130,6 +1174,16 @@ int main(void) {
                 for (int i = 0; i < G.nrooms; i++) if (rooms[i].type == rt) { P.pos = room_center(i); P.pos.y += 34; break; }
             }
             if (getenv("KS_WEAPON") && *getenv("KS_WEAPON")) { P.wpn[0] = weapon_by_name(getenv("KS_WEAPON")); P.energy = P.energyMax = 9999; }
+            if (getenv("KS_PROJGRID")) {
+                int n = 0;
+                for (int i = 0; i < NWEAPON; i++) {
+                    if (WDEF[i].pspr <= 0) continue;
+                    Vector2 q = {P.pos.x - 150 + (n % 4) * 80, P.pos.y - 70 + (n / 4) * 14};
+                    Bullet *b = bullet_add(false, PJ_ARROW, q, 0, 0.001f, 1, WHITE);
+                    if (b) { b->pspr = WDEF[i].pspr; b->life = b->maxLife = 999; b->flags = WF_PIERCE; }
+                    n++;
+                }
+            }
             P.invT = 0;
             if (strstr(testMode, "fire")) testFire = true;
             if (strstr(testMode, "buff")) buff_pick_roll();

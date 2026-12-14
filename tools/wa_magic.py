@@ -3,6 +3,40 @@ from wa_guns import geo, WOODS
 
 
 # ------------------------------------------------------------------ bows
+def arrow_mats(d, bolt=False):
+    shaft = d.get("boltm", "birch") if bolt else d.get("shaftm", "birch")
+    head = "steel" if shaft in ("iron", "steel") else "silver"
+    return shaft, head, d.get("fletch", "e03a3a")
+
+
+def nock_arrow(s, x0, x1, y, d):
+    shaft, head, fl = arrow_mats(d)
+    sc = col(shaft) if shaft not in MAT else MAT[shaft][1]
+    s.hl(x0, x1, y, sc)
+    s.px(x1 + 1, y, MAT[head][1]); s.px(x1 + 2, y, MAT[head][0])
+    s.px(x0 + 1, y - 1, fl); s.px(x0 + 1, y + 1, fl); s.px(x0 + 2, y - 1, "ffffff"); s.px(x0 + 2, y + 1, "ffffff")
+
+
+def projectile_arrow(d, length, thick=1, bolt=False):
+    shaft, head, fl = arrow_mats(d, bolt)
+    s = Smith("arrow%d%s" % (length, shaft))
+    L = length
+    if thick == 1:
+        s.line([(0, 0), (L - 1, 0)], shaft)
+        s.px(L, 0, MAT[head][1]); s.px(L + 1, 0, MAT[head][0])
+        s.px(0, -1, fl); s.px(1, -1, fl); s.px(0, 1, fl); s.px(1, 1, fl); s.px(2, -1, "ffffff"); s.px(2, 1, "ffffff")
+        s.grip = ((L + 1) // 2, 0)
+    else:
+        s.rect(0, 0, L - 1, 1, shaft)
+        s.poly([(L, -1), (L + 3, 0.5), (L, 2)], head)
+        for k in range(3):
+            s.px(k, -1 - (k < 2), fl); s.px(k, 2 + (k < 2), fl)
+        s.px(3, -1, "ffffff"); s.px(3, 2, "ffffff")
+        s.grip = ((L + 3) // 2, 0)
+    s.muz = (L + 1, 0)
+    return s
+
+
 def bow(s, d):
     H = d.get("H", 10); dep = d.get("dep", 5); lm = d.get("limb", "wood"); rec = d.get("rec", 0)
     sm = d.get("string", "ffffffff")
@@ -18,12 +52,21 @@ def bow(s, d):
     s.line([(p[0] + 1, p[1]) for p in inner], lm, w=1, style="vbevel")
     if d.get("thick"): s.line([(p[0] - 1, p[1]) for p in inner], lm, w=1, style="vbevel")
     tx, ty = pts[0]; bx_, by_ = pts[-1]
-    s.line([(min(tx, 0), -H + 1), (min(bx_, 0), H - 1)], "silver" if sm == "ffffffff" else sm)
+    smat = "silver" if sm == "ffffffff" else sm
+    dr = d.get("draw", 0)
+    pull = 0 if dr == 0 else (dep + 2 + 1) // 2 if dr == 1 else dep + 2
+    if pull:
+        s.line([(min(tx, 0), -H + 1), (-pull, 0)], smat); s.line([(min(bx_, 0), H - 1), (-pull, 0)], smat)
+    else:
+        s.line([(min(tx, 0), -H + 1), (min(bx_, 0), H - 1)], smat)
     s.rect(int(round(tx)) - 1, -H, int(round(tx)), -H, d.get("tipm", "bone")); s.rect(int(round(bx_)) - 1, H, int(round(bx_)), H, d.get("tipm", "bone"))
     gm = d.get("gripm", "leather")
     s.rect(dep - 1, -2, dep + 2, 2, gm)
     s.hl(dep - 1, dep + 2, -1, getramp(gm)[3]); s.hl(dep - 1, dep + 2, 1, getramp(gm)[3])
-    if d.get("arrows"):
+    if pull:
+        for dy in ((-2, 0, 2) if d.get("arrows") else (0,)):
+            nock_arrow(s, -pull, dep + 4, dy, d)
+    elif d.get("arrows"):
         for dy in (-3, 0, 3):
             s.line([(0, dy), (dep + 7, dy)], "birch"); s.px(dep + 8, dy, "silver"); s.px(dep + 9, dy, "silver"); s.px(1, dy - 1, "e03a3a"); s.px(1, dy + 1, "e03a3a")
     if d.get("leaves"):
@@ -55,9 +98,12 @@ def crossbow(s, d):
     px_ = L - 3
     s.line([(px_, 0), (px_ - 2, -P // 2), (px_ - 4, -P)], pm, w=2)
     s.line([(px_, 3), (px_ - 2, 3 + P // 2), (px_ - 4, 3 + P)], pm, w=2)
-    s.line([(px_ - 4, -P), (4, 1)], "bone"); s.line([(px_ - 4, 3 + P), (4, 2)], "bone")
+    if d.get("empty"):
+        s.line([(px_ - 4, -P), (px_ - 4, 3 + P)], "bone")
+    else:
+        s.line([(px_ - 4, -P), (4, 1)], "bone"); s.line([(px_ - 4, 3 + P), (4, 2)], "bone")
     bm = d.get("boltm", "birch")
-    for dy in d.get("bolts", (0,)):
+    for dy in (() if d.get("empty") else d.get("bolts", (0,))):
         s.line([(3, dy - 0), (L + 3, dy)], bm); s.px(L + 4, dy, "silver"); s.px(L + 5, dy, "silver"); s.px(3, dy - 1, "e03a3a")
     s.rect(4, 4, 6, 4, "iron"); s.rect(6, 3, 6, 3, "iron")
     if d.get("mag"):

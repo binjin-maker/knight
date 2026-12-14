@@ -740,6 +740,10 @@ void bullets_draw(void) {
             glow_add(b->pos.x, b->pos.y - b->z, r * 3, cfade(c, 0.45f));
             continue;
         }
+        if (b->pspr > 0) {
+            spr_rot(b->pspr, b->pos.x, b->pos.y - b->z, ang, false, WHITE);
+            continue;
+        }
         if (ps >= 0) {
             float a = spins(b->type) ? b->spin : ang;
             spr_rot(G_PROJ + ps, b->pos.x, b->pos.y - b->z, a, false, WHITE);

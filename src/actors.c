@@ -423,11 +423,28 @@ static void separate(Enemy *e, float dt) {
     }
 }
 
+static bool body_hit_at(Enemy *e, Vector2 at, Vector2 p, float pad) {
+    const EnemyDef *d = &EDEF[e->type];
+    if (d->flags & EF_BOSS) {
+        float dx = fabsf(p.x - at.x), dy = p.y - at.y;
+        return dx < 18 + pad && dy > -28 - pad && dy < 12 + pad;
+    }
+    return vdist(at, p) < d->r + 5 + pad;
+}
+
+static void body_damage(Enemy *e, Vector2 from, int dmg) {
+    for (int k = 1; k <= 4; k++) {
+        Vector2 at = {from.x + (e->pos.x - from.x) * k / 4.f, from.y + (e->pos.y - from.y) * k / 4.f};
+        if (!buff_has(B_TRAPS) && !P.dead && body_hit_at(e, at, P.pos, 0)) damage_player(dmg, EL_NONE);
+        for (int i = 0; i < MAX_ALLY; i++)
+            if (allies[i].on && body_hit_at(e, at, allies[i].pos, 1)) ally_hurt(i, dmg);
+    }
+}
+
 static void contact_damage(Enemy *e) {
     const EnemyDef *d = &EDEF[e->type];
     if (d->contact <= 0) return;
-    if (!buff_has(B_TRAPS) && vdist(e->pos, P.pos) < d->r + 5) damage_player(d->contact, EL_NONE);
-    allies_hurt_area(e->pos, d->r + 6, d->contact);
+    body_damage(e, e->pos, d->contact);
 }
 
 static void melee_hit(Enemy *e, float range, float ang, float arc, int dmg, int elem) {
@@ -867,7 +884,7 @@ static void boss_update(Enemy *e, float dt) {
                 e->aux[1] += dt;
                 Vector2 p0 = e->pos;
                 emove(e, vpolar(e->aux[2], 270 * rs), dt);
-                contact_damage(e);
+                body_damage(e, p0, d->contact > 2 ? d->contact : 2);
                 if (vdist(p0, e->pos) < 270 * dt * 0.3f || e->aux[1] > 1.2f) {
                     shake_add(5);
                     e->swingT = 0.25f;
@@ -1102,7 +1119,7 @@ static void boss_update(Enemy *e, float dt) {
                 e->aux[1] += dt;
                 Vector2 p0 = e->pos;
                 emove(e, vpolar(e->aux[2], 300), dt);
-                contact_damage(e);
+                body_damage(e, p0, d->contact > 2 ? d->contact : 2);
                 if (e->aux[1] > 0.32f || vdist(p0, e->pos) < 300 * dt * 0.3f) {
                     bring(e, 10, angle_to(e->pos, aimTgt), 110, PJ_WAVE);
                     e->swingT = 0.25f;
@@ -1283,7 +1300,14 @@ static void draw_enemy_weapon(Enemy *e, bool behindPass, Color tint) {
     float ang = weapon_pose(e, &h);
     bool behind = sinf(ang) < -0.5f;
     if (behind != behindPass) return;
-    spr_rot(w->spr, h.x, h.y, ang, wf < 0, tint);
+    int sid = w->spr;
+    if (w->anim && w->afr >= 0) {
+        bool aimingNow = (d->ai == AI_SHOOT || d->ai == AI_TELE || d->ai == AI_LOBBER || d->ai == AI_SUMMON || d->ai == AI_SNIPER) && e->state == 1;
+        if (w->flags & WF_SPIN) sid = w->afr + (e->sees ? ((int)(e->animT * 22)) % w->anim : 0);
+        else if (w->cls == WC_BOW) sid = w->afr + (aimingNow ? 2 : 0);
+        else sid = w->afr;
+    }
+    spr_rot(sid, h.x, h.y, ang, wf < 0, tint);
     if (!(A->flags & AR_NOHAND)) {
         int hx = (int)(roundf(h.x) - icam.x), hy = (int)(roundf(h.y) - icam.y);
         DrawRectangle(hx - 2, hy - 2, 4, 4, rgba(27, 20, 36, 255));

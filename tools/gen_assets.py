@@ -2906,7 +2906,7 @@ SFX_IDS = ["shot_light", "shot_light2", "shot_mid", "shot_mid2", "shot_heavy", "
 
 import sys as _sys
 _sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from wa_designs import render_weapon as _smith
+from wa_designs import render_weapon as _smith, render_anim as _anim, render_arrow as _arrow
 
 wsprites = []
 _seen = {}
@@ -2934,6 +2934,16 @@ for i, w in enumerate(WEAPONS):
         im, grip, muz = draw_throw(w2, r)
     w["grip"] = grip; w["muz"] = muz
     w["spr"] = add(f"W_{i}", im, grip[0], grip[1])
+    w["anim"], w["afr"], w["pspr"] = 0, -1, -1
+    if _res is not None:
+        _fr = _anim(w)
+        for _k, (_fim, _fg, _fm) in enumerate(_fr):
+            _idx = add(f"W_{i}_f{_k}", _fim, _fg[0], _fg[1])
+            if _k == 0: w["afr"] = _idx
+            if (_fg[0] - _fm[0], _fg[1] - _fm[1]) != (grip[0] - muz[0], grip[1] - muz[1]): print("WARNING: frame muzzle mismatch", w["name"])
+        w["anim"] = len(_fr)
+        _ar = _arrow(w)
+        if _ar: w["pspr"] = add(f"W_{i}_arrow", _ar[0], _ar[1][0], _ar[1][1])
 
 # ---------------------------------------------------------------- pack atlas
 order = sorted(range(len(sprites)), key=lambda i: (-sprites[i][1].height, -sprites[i][1].width))
@@ -2986,7 +2996,7 @@ with open(OUT_W, "w") as f:
         f.write(f"#define WF_{k.upper()} {v}u\n")
     f.write("enum { " + ", ".join(f"SW_{s.upper()}" for s in SFX_IDS) + ", SW_COUNT };\n")
     f.write("static const char *const SW_NAMES[SW_COUNT] = {" + ",".join(f'"{s}"' for s in SFX_IDS) + "};\n")
-    f.write("typedef struct { const char *name; unsigned char cls, rar, elem, count, burst, crit, proj, sfx; short dmg, cost, spr, gx, gy, mx, my; float rate, spread, speed, radius; unsigned flags; } WeaponDef;\n")
+    f.write("typedef struct { const char *name; unsigned char cls, rar, elem, count, burst, crit, proj, sfx; short dmg, cost, spr, gx, gy, mx, my; float rate, spread, speed, radius; unsigned flags; unsigned char anim; short afr, pspr; } WeaponDef;\n")
     f.write(f"#define NWEAPON {len(WEAPONS)}\n")
     f.write("static const WeaponDef WDEF[NWEAPON] = {\n")
     for w in WEAPONS:
@@ -2996,7 +3006,7 @@ with open(OUT_W, "w") as f:
         pj = w["proj"] if w["proj"] in PROJ_IDS else "bullet"
         sfx = w["sfx"] or DEF_SFX[w["cls"]]
         f.write(f"  {{{cstr(w['name'])}, WC_{w['cls'].upper()}, {w['rar']}, {w['elem']}, {w['count']}, {w['burst']}, {w['crit']}, PJ_{pj.upper()}, SW_{sfx.upper()}, "
-                f"{w['dmg']}, {w['cost']}, {w['spr']}, {w['grip'][0]}, {w['grip'][1]}, {w['muz'][0]}, {w['muz'][1]}, {w['rate']:.3f}f, {w['spread']:.2f}f, {w['speed']:.1f}f, {w['radius']:.1f}f, {fl}u}},\n")
+                f"{w['dmg']}, {w['cost']}, {w['spr']}, {w['grip'][0]}, {w['grip'][1]}, {w['muz'][0]}, {w['muz'][1]}, {w['rate']:.3f}f, {w['spread']:.2f}f, {w['speed']:.1f}f, {w['radius']:.1f}f, {fl}u, {w['anim']}, {w['afr']}, {w['pspr']}}},\n")
     f.write("};\n")
 
 # window/exe icon from the Vanguard sprite
