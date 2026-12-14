@@ -761,7 +761,7 @@ static void boss_update(Enemy *e, float dt) {
     if (e->state == 0) {
         e->t += dt;
         if (kind != 0) emove(e, vpolar(a, d->speed * 0.5f), dt);
-        if (e->t > (p2 ? 0.7f : 1.1f)) boss_pick(e, 4);
+        if (e->t * (G.mode == MODE_DOOM ? G.doomPace : 1.f) > (p2 ? 0.7f : 1.1f)) boss_pick(e, 4);
         contact_damage(e);
         return;
     }
@@ -1151,17 +1151,29 @@ static void boss_update(Enemy *e, float dt) {
 void boss_spawn(int room) {
     int type = boss_type_for(curBiome);
     Vector2 c = room_center(room);
-    c.y -= 40;
+    int ar = doom_arena_of(room);
+    if (ar >= 0) {
+        type = boss_type_for(rooms[room].biome);
+        float a = angle_to(P.pos, c);
+        c.x += cosf(a) * 40;
+        c.y += sinf(a) * 40;
+    } else c.y -= 40;
     int i = enemy_spawn(type, c, room, false);
     if (i < 0) return;
     Enemy *e = &en[i];
-    float mult = G.level == 4 ? 1.f : 1.f;
+    float mult = ar >= 0 ? 1.f + 0.45f * (G.doomDun - 1) : 1.f;
     e->hpMax = e->hp = EDEF[type].hp * mult;
     e->atkT = 1.5f;
     e->aim = angle_to(e->pos, P.pos);
     G.bossIdx = i;
     G.bossBarT = 0;
-    ui_banner(EDEF[type].name, G.area == 2 ? "Final Guardian" : "Guardian of the Depths");
+    if (ar >= 0) {
+        char sub[64];
+        snprintf(sub, sizeof sub, "Doom Guardian %d of 3", ar + 1);
+        ui_banner(EDEF[type].name, sub);
+        part_burst(c, 40, 160, 0.9f, 3, rgba(110, 255, 140, 255), PA_SQUARE);
+        part_add(PA_RING, c, (Vector2){0, 0}, 0.7f, 70, rgba(150, 255, 170, 255));
+    } else ui_banner(EDEF[type].name, G.area == 2 ? "Final Guardian" : "Guardian of the Depths");
     sfx(S_alarm, 0.5f, 1.f);
     shake_add(3);
     music_play(G.area == 0 ? MU_BOSS1 : G.area == 1 ? MU_BOSS2 : MU_BOSS3, 1.0f);

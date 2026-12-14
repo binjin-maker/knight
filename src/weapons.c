@@ -46,6 +46,26 @@ int roll_weapon_basic(int area) {
     return pickw;
 }
 
+int roll_weapon_doom(int dun, const int *avoid, int navoid) {
+    float leg = fminf(3.f + 0.75f * (dun - 1), 8.f), epic = fminf(25.f + 2.5f * (dun - 1), 35.f);
+    float x = frand() * 100;
+    int rar = x < leg ? 4 : x < leg + epic ? 3 : 2;
+    int cand[NWEAPON], n = 0;
+    for (int i = 0; i < NWEAPON; i++) {
+        if (WDEF[i].rar != rar) continue;
+        bool dup = false;
+        for (int k = 0; k < navoid; k++) dup |= avoid[k] == i;
+        if (!dup) cand[n++] = i;
+    }
+    if (!n) return roll_weapon(2, 1);
+    int pickw = cand[rand() % n];
+    for (int k = 0; k < 3; k++) {
+        int c = cand[rand() % n];
+        if (!weapon_is_found(c)) { pickw = c; break; }
+    }
+    return pickw;
+}
+
 int roll_weapon(int area, int bump) {
     static const float W[4][6] = {{40, 34, 18, 6, 1.6f, 0.4f}, {20, 30, 28, 15, 5, 2}, {8, 18, 30, 26, 13, 5}, {2, 8, 24, 32, 22, 12}};
     int row = area + bump;
@@ -588,6 +608,32 @@ void chest_open(Chest *c) {
         if (rand() % 100 < 16) pickup_add(rand() % 2 ? PK_HP_S : PK_EN_S, p, 0);
         sfx(S_coins, 0.5f, 1.f);
     } break;
+    case CH_DOOM: {
+        int got[4], best = 0;
+        static const float OX[4] = {-30, 30, -30, 30}, OY[4] = {18, 18, 40, 40};
+        for (int k = 0; k < 4; k++) {
+            got[k] = roll_weapon_doom(G.doomDun, got, k);
+            if (WDEF[got[k]].rar > best) best = WDEF[got[k]].rar;
+            for (int i = 0; i < MAX_FW; i++)
+                if (!fw[i].on) { fw[i] = (FloorWpn){true, got[k], 0, {p.x + OX[k], p.y + OY[k]}, -k * 0.12f, 6 + k * 2, 110 + k * 12}; break; }
+        }
+        coins_burst(p, 10 + G.area * 4);
+        energy_burst(p, 6);
+        part_burst(p, 30, 120, 0.8f, 3, rgba(110, 255, 140, 255), PA_SQUARE);
+        part_add(PA_RING, p, (Vector2){0, 0}, 0.6f, 60, rgba(150, 255, 170, 255));
+        sfx(S_coins, 0.6f, 0.9f);
+        if (best >= 4) {
+            part_add(PA_RING, p, (Vector2){0, 0}, 0.9f, 110, rarity_col(4));
+            part_burst(p, 40, 170, 1.1f, 3, rarity_col(4), PA_SPARK);
+            sfx(S_fanfare, 0.7f, 1.25f);
+            ui_msg("LEGENDARY drop!");
+            shake_add(3);
+        } else if (best >= 3) ui_msg("Epic loot!");
+        if (G.mode == MODE_DOOM) {
+            G.doomChest = false;
+            run_write();
+        }
+    } break;
     case CH_WEAPON:
     case CH_IRON:
     case CH_BOSS: {
@@ -611,5 +657,10 @@ void chests_draw_one(Chest *c) {
     float bob = 0;
     if (!c->open && c->t < 0.3f) bob = (0.3f - c->t) * 20;
     spr(base, c->pos.x, c->pos.y - bob, false, WHITE);
-    if (!c->open && c->kind != CH_REWARD) glow_add(c->pos.x, c->pos.y - 6, 14, c->kind == CH_BOSS ? rgba(255, 120, 80, 70) : rgba(120, 170, 255, 60));
+    if (c->kind == CH_DOOM) {
+        float pl = 0.75f + 0.25f * sinf(gtime * 3);
+        glow_add(c->pos.x, c->pos.y - 9, (c->open ? 14 : 22) * pl, rgba(90, 255, 120, c->open ? 40 : 90));
+        light_add(c->pos.x, c->pos.y - 8, (c->open ? 70 : 110) * pl, rgba(130, 255, 150, 255));
+        if (!c->open && fmodf(gtime, 0.12f) < 0.017f) part_add(PA_EMBER, (Vector2){c->pos.x + frange(-12, 12), c->pos.y - frange(4, 18)}, (Vector2){0, -14}, 0.9f, 1, rgba(140, 255, 160, 255));
+    } else if (!c->open && c->kind != CH_REWARD) glow_add(c->pos.x, c->pos.y - 6, 14, c->kind == CH_BOSS ? rgba(255, 120, 80, 70) : rgba(120, 170, 255, 60));
 }

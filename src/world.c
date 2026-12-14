@@ -14,7 +14,9 @@ static const int GCAP[9] = {G_CAP0, G_CAP1, G_CAP2, G_CAP3, G_CAP4, G_CAP5, G_CA
 static const int GDOOR[9] = {G_DOOR0, G_DOOR1, G_DOOR2, G_DOOR3, G_DOOR4, G_DOOR5, G_DOOR6, G_DOOR7, G_DOOR8};
 static const int GOBST[9] = {G_OBST0, G_OBST1, G_OBST2, G_OBST3, G_OBST4, G_OBST5, G_OBST6, G_OBST7, G_OBST8};
 static const int GDECOR[9] = {G_DECOR0, G_DECOR1, G_DECOR2, G_DECOR3, G_DECOR4, G_DECOR5, G_DECOR6, G_DECOR7, G_DECOR8};
-static Vector2 hallDais, hallRug;
+static Vector2 hallDais, hallRug, doomDais;
+static unsigned char tbio[MAP_H][MAP_W];
+static bool tbioOn;
 typedef struct { int g; float x, y; } WallDecor;
 static WallDecor hallWall[24];
 static int nHallWall, hallX0 = -1, hallX1, hallY0;
@@ -369,6 +371,8 @@ static void reset_map(void) {
     memset(troom, -1, sizeof troom);
     memset(droom, -1, sizeof droom);
     memset(rooms, 0, sizeof rooms);
+    tbioOn = false;
+    doomDais = (Vector2){-999, -999};
     for (int y = 0; y < GRID; y++)
         for (int x = 0; x < GRID; x++) grid[y][x] = -1;
     G.nrooms = 0;
@@ -601,6 +605,121 @@ void world_gen(int area, int level) {
     part_add(PA_RING, P.pos, (Vector2){0, 0}, 0.6f, 40, rgba(200, 150, 255, 255));
 }
 
+int biome_area(int b) { return b <= 1 ? 0 : b <= 4 ? 1 : 2; }
+
+int tbio_at(int x, int y) { return tbioOn ? tbio[y][x] : curBiome; }
+
+int doom_arena_of(int room) {
+    if (G.mode != MODE_DOOM || room < 0) return -1;
+    for (int k = 0; k < 3; k++)
+        if (G.doomArena[k] == room) return k;
+    return -1;
+}
+
+void doom_reward(int ri, bool chest) {
+    Vector2 c = room_center(ri);
+    bool last = doom_arena_of(ri) == 2;
+    if (chest) chest_add(CH_DOOM, (Vector2){last ? c.x - 36 : c.x, c.y + 12}, ri);
+    if (last) prop_add(PR_PORTAL, 2, (Vector2){c.x + 36, c.y + 12}, ri, 0);
+}
+
+void world_gen_doom(void) {
+    reset_map();
+    clear_entities();
+    static const int DX[4] = {0, 1, 0, -1}, DY[4] = {-1, 0, 1, 0};
+    int px[3], py[3];
+    for (int tries = 0; tries < 200; tries++) {
+        px[0] = irange(0, GRID - 1);
+        py[0] = irange(0, GRID - 1);
+        bool ok = true;
+        for (int k = 1; k < 3 && ok; k++) {
+            int dirs[4], nd = 0;
+            for (int d = 0; d < 4; d++) {
+                int nx = px[k - 1] + DX[d], ny = py[k - 1] + DY[d];
+                if (nx < 0 || ny < 0 || nx >= GRID || ny >= GRID) continue;
+                bool used = false;
+                for (int j = 0; j < k; j++) used |= px[j] == nx && py[j] == ny;
+                if (!used) dirs[nd++] = d;
+            }
+            if (!nd) { ok = false; break; }
+            int d = dirs[rand() % nd];
+            px[k] = px[k - 1] + DX[d];
+            py[k] = py[k - 1] + DY[d];
+        }
+        if (ok) break;
+    }
+    for (int k = 0; k < 3; k++) {
+        int i = add_room(px[k], py[k], R_BOSS);
+        rooms[i].biome = k == 0 ? rand() % 2 : k == 1 ? 2 + rand() % 3 : 5 + rand() % 3;
+        G.doomArena[k] = i;
+        G.biome[k] = rooms[i].biome;
+    }
+    for (int i = 0; i < G.nrooms; i++) size_room(i);
+    for (int i = 0; i < G.nrooms; i++) carve_room(i);
+    carve_corridor(G.doomArena[0], G.doomArena[1]);
+    carve_corridor(G.doomArena[1], G.doomArena[2]);
+    finish_map();
+    for (int y = 0; y < MAP_H; y++)
+        for (int x = 0; x < MAP_W; x++) {
+            if (tile[y][x] == T_VOID) continue;
+            int best = 0, bd = 1 << 30;
+            for (int i = 0; i < G.nrooms; i++) {
+                Room *r = &rooms[i];
+                int dx = x < r->x ? r->x - x : x >= r->x + r->w ? x - (r->x + r->w - 1) : 0;
+                int dy = y < r->y ? r->y - y : y >= r->y + r->h ? y - (r->y + r->h - 1) : 0;
+                if (dx + dy < bd) { bd = dx + dy; best = i; }
+            }
+            tbio[y][x] = (unsigned char)rooms[best].biome;
+        }
+    tbioOn = true;
+    int a0 = G.doomArena[0];
+    Room *r = &rooms[a0];
+    int out = 0;
+    for (int k = 0; k < 4; k++)
+        if (r->link[k] == G.doomArena[1]) out = k;
+    Vector2 c = room_center(a0);
+    float ox = (r->w / 2 - 3) * TILE, oy = (r->h / 2 - 3) * TILE;
+    Vector2 sp = out == 0 ? (Vector2){c.x, c.y + oy} : out == 1 ? (Vector2){c.x - ox, c.y} : out == 2 ? (Vector2){c.x, c.y - oy} : (Vector2){c.x + ox, c.y};
+    r->seen = true;
+    for (int k = 0; k < 4; k++)
+        if (r->link[k] >= 0) rooms[r->link[k]].seen = true;
+    G.startRoom = a0;
+    G.bossRoom = G.doomArena[2];
+    G.exitRoom = -1;
+    G.curRoom = a0;
+    curBiome = r->biome;
+    G.area = biome_area(curBiome);
+    P.pos = sp;
+    P.vel = (Vector2){0, 0};
+    cam = (Vector2){P.pos.x - VW / 2.f, P.pos.y - VH / 2.f};
+    part_burst(P.pos, 34, 90, 0.9f, 2, rgba(110, 255, 140, 255), PA_DOT);
+    part_add(PA_RING, P.pos, (Vector2){0, 0}, 0.7f, 44, rgba(150, 255, 170, 255));
+}
+
+void doom_restore(void) {
+    int n = G.doomRoom < 0 ? 0 : G.doomRoom > 3 ? 3 : G.doomRoom;
+    for (int k = 0; k < n; k++) {
+        Room *r = &rooms[G.doomArena[k]];
+        r->state = 2;
+        r->seen = r->visited = true;
+        for (int j = 0; j < 4; j++)
+            if (r->link[j] >= 0) rooms[r->link[j]].seen = true;
+    }
+    if (n == 0) return;
+    int last = G.doomArena[n - 1];
+    doom_reward(last, G.doomChest);
+    Vector2 c = room_center(last);
+    P.pos = (Vector2){c.x, c.y + 64};
+    P.vel = (Vector2){0, 0};
+    cam = (Vector2){P.pos.x - VW / 2.f, P.pos.y - VH / 2.f};
+    memset(part, 0, sizeof part);
+    part_burst(P.pos, 34, 90, 0.9f, 2, rgba(110, 255, 140, 255), PA_DOT);
+    part_add(PA_RING, P.pos, (Vector2){0, 0}, 0.7f, 44, rgba(150, 255, 170, 255));
+    G.curRoom = last;
+    curBiome = rooms[last].biome;
+    G.area = biome_area(curBiome);
+}
+
 static void solid_furniture(int tx, int ty) {
     if (!inb(tx, ty) || tile[ty][tx] != T_FLOOR) return;
     tile[ty][tx] = T_BLOCK;
@@ -679,6 +798,11 @@ void world_gen_lobby(void) {
     prop_add(PR_PORTAL, 0, hallDais, 0, 0);
     prop_add(PR_DECOR, G_CANDLE, (Vector2){hallDais.x - 42, hallDais.y - 2}, 0, 0);
     prop_add(PR_DECOR, G_CANDLE, (Vector2){hallDais.x + 42, hallDais.y - 2}, 0, 0);
+    // Die of Doom portal on the left
+    doomDais = (Vector2){L + 38, wy + 112};
+    prop_add(PR_PORTAL, 2, doomDais, 0, 0);
+    prop_add(PR_DECOR, G_DOOMFIRE, (Vector2){doomDais.x - 28, doomDais.y + 5}, 0, 0);
+    prop_add(PR_DECOR, G_DOOMFIRE, (Vector2){doomDais.x + 28, doomDais.y + 5}, 0, 0);
     // reading corner
     prop_add(PR_CODEX, 0, (Vector2){(x0 + 4) * TILE + 8.f, wy + 214}, 0, 0);
     prop_add(PR_DECOR, G_CANDLE, (Vector2){(x0 + 2) * TILE + 8.f, wy + 200}, 0, 0);
@@ -775,6 +899,10 @@ void world_update(float dt) {
     G.curRoom = ri;
     if (ri < 0) return;
     Room *r = &rooms[ri];
+    if (tbioOn && r->biome != curBiome) {
+        curBiome = r->biome;
+        G.area = biome_area(curBiome);
+    }
     if (!r->visited) {
         r->visited = true;
         r->seen = true;
@@ -791,7 +919,10 @@ void world_update(float dt) {
         r->t = 0;
         room_lock(ri, true);
         sfx(S_slam, 0.7f, 0.8f);
-        if (r->type == R_BOSS) {
+        if (r->type == R_BOSS && G.mode == MODE_DOOM) {
+            r->spawnPending = 1;
+            run_write();
+        } else if (r->type == R_BOSS) {
             boss_spawn(ri);
         } else {
             r->waves = 2 + (G.area >= 1 && rand() % 2) + (G.area >= 2 ? 1 : 0) * (rand() % 2);
@@ -801,7 +932,10 @@ void world_update(float dt) {
     }
     if (r->state == 1) {
         r->t += dt;
-        if (r->type == R_BOSS) return;
+        if (r->type == R_BOSS) {
+            if (r->spawnPending && r->t > 0.9f) { r->spawnPending = 0; boss_spawn(ri); }
+            return;
+        }
         if (r->spawnPending) {
             if (r->t > 0.35f) { spawn_wave(ri); r->spawnPending = 0; }
             return;
@@ -850,6 +984,7 @@ void world_draw(void) {
             unsigned char t = tile[y][x];
             if (t == T_VOID || t == T_WALL) continue;
             int alt = (x + y) & 1;
+            if (tbioOn) b = tbio[y][x];
             spr(GF[b] + alt * 8 + (tvar[y][x] & 7), x * TILE, y * TILE, false, WHITE);
             if (tdeco[y][x] && t == T_FLOOR) {
                 int d = GDECOR[b] + tdeco[y][x] - 1;
@@ -862,6 +997,7 @@ void world_draw(void) {
         (void)lr;
         spr(G_HALLRUG, hallRug.x - 88, hallRug.y - 52, false, WHITE);
         spr(G_DAIS, hallDais.x, hallDais.y + 2, false, WHITE);
+        spr(G_DOOMDAIS, doomDais.x, doomDais.y + 2, false, WHITE);
     }
     for (int i = 0; i < G.nrooms; i++) {
         if (!rooms[i].rug) continue;
@@ -883,6 +1019,7 @@ void world_draw(void) {
         if (y > ty1) break;
         for (int x = tx0; x <= tx1; x++) {
             unsigned char t = tile[y][x];
+            if (tbioOn) b = tbio[y][x];
             if (t == T_WALL) {
                 spr(GCAP[b] + cap_mask(x, y), x * TILE, y * TILE - 8, false, WHITE);
                 if (y + 1 < MAP_H && tile[y + 1][x] != T_WALL && tile[y + 1][x] != T_VOID) {
@@ -905,7 +1042,7 @@ void world_draw(void) {
                 spr(GOBST[b] + k, x * TILE + 8, y * TILE + 15, false, WHITE);
             }
         }
-        if (G.state == ST_LOBBY && b == HALL_BIOME && y == hallY0 - 1 && hallX0 >= 0) hall_wall_draw();
+        if (G.state == ST_LOBBY && curBiome == HALL_BIOME && y == hallY0 - 1 && hallX0 >= 0) hall_wall_draw();
     }
     draw_entities_range(lastY, 1e9f);
 }

@@ -134,10 +134,11 @@ void ui_hud(void) {
     float mw = GRID * 9 + 6;
     panel(VW - mw - 4, 4, mw, mw, UI_BG, UI_BD);
     minimap_draw(VW - mw - 1, 7, false);
-    char lv[16];
-    snprintf(lv, sizeof lv, "%d-%d", G.area + 1, G.level + 1);
-    panel(VW - mw - 4, mw + 6, mw, 24, UI_BG, UI_BD);
-    text(lv, VW - mw + 1, mw + 9, 10, UI_TXT);
+    char lv[32];
+    if (G.mode == MODE_DOOM) snprintf(lv, sizeof lv, "DOOM %d", G.doomDun);
+    else snprintf(lv, sizeof lv, "%d-%d", G.area + 1, G.level + 1);
+    panel(VW - mw - 4, mw + 6, mw, 24, UI_BG, G.mode == MODE_DOOM ? rgba(70, 170, 95, 255) : UI_BD);
+    text(lv, VW - mw + 1, mw + 9, 10, G.mode == MODE_DOOM ? rgba(130, 255, 150, 255) : UI_TXT);
     spr_ui(G_COIN, VW - mw + 1, mw + 20, WHITE);
     char gb[16];
     snprintf(gb, sizeof gb, "%d", P.gold);
@@ -179,6 +180,27 @@ void ui_prompts(void) {
     }
     if (G.paused || G.buffPick || G.codexOpen || P.dead) return;
     Vector2 sp = {P.pos.x - icam.x, P.pos.y - icam.y};
+    if (G.state == ST_LOBBY)
+        for (int i = 0; i < MAX_PROP; i++) {
+            Prop *pr = &props[i];
+            if (!pr->on || pr->kind != PR_PORTAL || pr->sub != 2 || vdist(pr->pos, P.pos) > 48) continue;
+            float px = pr->pos.x - icam.x, py = pr->pos.y - icam.y - 30;
+            Color g = rgba(130, 255, 150, 255);
+            int n = 2 + (SD.bestDoom > 0) + runSaved;
+            float y = py - n * 10;
+            text_csh("DIE OF DOOM", px, y, 10, g); y += 10;
+            text_csh("Boss after boss after boss", px, y, 10, UI_TXT); y += 10;
+            if (SD.bestDoom > 0) {
+                char b[48];
+                snprintf(b, sizeof b, "Deepest: dungeon %d", SD.bestDoom);
+                text_csh(b, px, y, 10, UI_GOLD); y += 10;
+            }
+            if (runSaved) {
+                char b[96];
+                snprintf(b, sizeof b, "(abandons your saved run %s)", runShort);
+                text_csh(b, px, y, 10, rgba(255, 150, 120, 255));
+            }
+        }
     // floor weapon info card
     FloorWpn *f = fw_nearest(P.pos, 18);
     if (f) {
@@ -226,11 +248,12 @@ void ui_prompts(void) {
             return;
         }
         if (pr->kind == PR_CODEX) { text_csh("[E] Weapon Codex", sp.x, sp.y - 30, 10, UI_TXT); return; }
+        if (pr->kind == PR_PORTAL && G.state == ST_LOBBY && pr->sub == 2) continue;
         if (pr->kind == PR_PORTAL && G.state == ST_LOBBY) {
             if (runSaved) {
                 text_csh("Step in to start a NEW run", sp.x, sp.y - 41, 10, UI_TXT);
                 char b[128];
-                snprintf(b, sizeof b, "(abandons your saved run %.*s)", 3, runLabel);
+                snprintf(b, sizeof b, "(abandons your saved run %s)", runShort);
                 text_csh(b, sp.x, sp.y - 30, 10, rgba(255, 150, 120, 255));
             } else text_csh("Step in to start a run", sp.x, sp.y - 30, 10, UI_TXT);
             return;
@@ -441,9 +464,11 @@ void ui_pause(void) {
             float mx = VW / 2.f - (GRID * 22) / 2.f;
             (void)mx;
             char s[96];
-            snprintf(s, sizeof s, "Floor %d-%d   Kills %d   Time %d:%02d", G.area + 1, G.level + 1, G.kills, (int)G.runTime / 60, (int)G.runTime % 60);
+            if (G.mode == MODE_DOOM) snprintf(s, sizeof s, "Doom %d   Guardians %d   Time %d:%02d", G.doomDun, G.bossKills, (int)G.runTime / 60, (int)G.runTime % 60);
+            else snprintf(s, sizeof s, "Floor %d-%d   Kills %d   Time %d:%02d", G.area + 1, G.level + 1, G.kills, (int)G.runTime / 60, (int)G.runTime % 60);
             text_csh(s, VW / 2.f, y + 70, 10, UI_DIM);
-            snprintf(s, sizeof s, "Run saved at the start of %d-%d", G.area + 1, G.level + 1);
+            if (G.mode == MODE_DOOM) snprintf(s, sizeof s, "Run saved at Doom %d - guardian %d of 3", G.doomDun, G.doomRoom > 2 ? 3 : G.doomRoom + 1);
+            else snprintf(s, sizeof s, "Run saved at the start of %d-%d", G.area + 1, G.level + 1);
             text_csh(s, VW / 2.f, y + 82, 10, rgba(140, 210, 255, 200));
         }
     } else {
@@ -529,7 +554,8 @@ void ui_dead(void) {
     const char *rows[6];
     char r0[64], r1[64], r2[64], r3[64], r4[64], r5[64];
     snprintf(r0, sizeof r0, "Hero: %s", HDEF[P.hero].name);
-    snprintf(r1, sizeof r1, "Reached: %d-%d", G.area + 1, G.level + 1);
+    if (G.mode == MODE_DOOM) snprintf(r1, sizeof r1, "Reached: Doom dungeon %d   (best %d)", G.doomDun, SD.bestDoom);
+    else snprintf(r1, sizeof r1, "Reached: %d-%d", G.area + 1, G.level + 1);
     snprintf(r2, sizeof r2, "Time: %d:%02d", (int)G.runTime / 60, (int)G.runTime % 60);
     snprintf(r3, sizeof r3, "Enemies slain: %d   Guardians: %d", G.kills, G.bossKills);
     snprintf(r4, sizeof r4, "Gold collected: %d   Chests: %d", P.goldTotal, G.chestsOpened);

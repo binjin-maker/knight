@@ -331,7 +331,7 @@ void skill_draw(void) {
 static void interact(void) {
     for (int i = 0; i < MAX_CHEST; i++) {
         Chest *c = &chests[i];
-        if (c->on && !c->open && vdist(c->pos, P.pos) < 20) { chest_open(c); return; }
+        if (c->on && !c->open && vdist(c->pos, P.pos) < (c->kind == CH_DOOM ? 26 : 20)) { chest_open(c); return; }
     }
     FloorWpn *f = fw_nearest(P.pos, 18);
     if (f) { player_take_weapon(f); return; }
@@ -466,7 +466,7 @@ void player_update(float dt) {
         Prop *pr = &props[i];
         if (!pr->on || pr->kind != PR_PORTAL || G.fade > 0.01f) continue;
         if (vdist(pr->pos, P.pos) < 12) {
-            if (G.state == ST_LOBBY) { G.fadeDir = 1; G.fadeAction = 1; sfx(S_portal, 0.7f, 1.f); }
+            if (G.state == ST_LOBBY) { G.fadeDir = 1; G.fadeAction = pr->sub == 2 ? 6 : 1; sfx(S_portal, 0.7f, pr->sub == 2 ? 0.8f : 1.f); }
             else if (G.state == ST_PLAY) { G.fadeDir = 1; G.fadeAction = 2; sfx(S_portal, 0.7f, 1.f); }
         }
     }

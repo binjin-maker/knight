@@ -10,7 +10,7 @@
 #include "assets_gen.h"
 #include "weapons_gen.h"
 
-#define GAME_VERSION "1.0.6"
+#define GAME_VERSION "1.0.7"
 #define TILE 16
 #define MAP_W 176
 #define MAP_H 176
@@ -45,14 +45,15 @@ enum { R_START, R_COMBAT, R_CHEST, R_SHOP, R_STATUE, R_EXIT, R_BOSS, R_LOBBY };
 enum { EL_NONE, EL_FIRE, EL_ICE, EL_POISON, EL_SHOCK };
 enum { ST_TITLE, ST_LOBBY, ST_PLAY, ST_DEAD, ST_WIN };
 enum { PK_COIN, PK_ENERGY, PK_HP_S, PK_HP_L, PK_EN_S, PK_EN_L, PK_MIX, PK_GEM };
-enum { CH_REWARD, CH_WEAPON, CH_BOSS, CH_IRON };
+enum { CH_REWARD, CH_WEAPON, CH_BOSS, CH_IRON, CH_DOOM };
+enum { MODE_RUN, MODE_DOOM };
 enum { PR_STATUE, PR_MERCHANT, PR_PORTAL, PR_HERO, PR_CODEX, PR_DUMMYSIGN, PR_TORCH, PR_SHOPITEM, PR_DECOR };
 enum { PA_DOT, PA_SPARK, PA_SMOKE, PA_RING, PA_FLASH, PA_SQUARE, PA_EMBER, PA_SHARD };
 
 typedef struct {
     int gx, gy, x, y, w, h, type, state, wave, waves, layout;
     int link[4];
-    int rug;
+    int rug, biome;
     bool seen, visited;
     float t;
     int spawnPending;
@@ -233,6 +234,9 @@ typedef struct {
     int statueBonus;
     float openT;
     unsigned levelSeed;
+    int mode, doomDun, doomRoom, doomArena[3];
+    bool doomChest;
+    float doomPace;
 } Game;
 
 typedef struct {
@@ -241,7 +245,7 @@ typedef struct {
 } Settings;
 
 typedef struct {
-    int gems, runs, wins, kills, bestDepth, hero;
+    int gems, runs, wins, kills, bestDepth, hero, bestDoom;
     unsigned unlocked;
     unsigned char found[(NWEAPON + 7) / 8];
 } SaveData;
@@ -256,17 +260,20 @@ typedef struct {
     int buffs[NBUFF];
     bool pick;
     int pickc[3];
+    int mode, dun, droom;
+    bool dchest;
 } RunSave;
 
 bool run_read(RunSave *r);
 void run_write(void);
 void run_delete(void);
 void run_refresh(void);
+int run_gems(int mode, int goldTotal, int kills, int bossKills, int area, int dun, bool won, bool gemsBuff);
 void run_abandon_saved(void);
 bool game_continue_run(void);
 extern bool runSaved;
 extern const char *BIOME_NAMES[NBIOME];
-extern char runLabel[96];
+extern char runLabel[96], runShort[24];
 
 extern Game G;
 extern Player P;
@@ -338,6 +345,12 @@ extern Texture2D atlas;
 // world.c
 void world_gen(int area, int level);
 void world_gen_lobby(void);
+void world_gen_doom(void);
+void doom_restore(void);
+void doom_reward(int ri, bool chest);
+int doom_arena_of(int room);
+int biome_area(int biome);
+int tbio_at(int x, int y);
 bool solid_at(float x, float y);
 bool tsolid(int tx, int ty);
 bool tblock_bullet(int tx, int ty);
@@ -411,6 +424,7 @@ void player_weapon_draw(void);
 Vector2 weapon_muzzle(int wid, Vector2 hand, float ang, int face);
 Vector2 player_hand(void);
 int roll_weapon(int area, int bump);
+int roll_weapon_doom(int dun, const int *avoid, int navoid);
 int weapon_by_name(const char *n);
 void fw_drop(int wid, Vector2 p, int price);
 void fws_update(float dt);
@@ -494,6 +508,7 @@ void music_duck(float d);
 
 // main.c
 void game_start_run(void);
+void game_start_doom(void);
 void game_next_level(void);
 void game_to_lobby(void);
 void game_over(bool won);

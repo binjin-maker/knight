@@ -30,7 +30,13 @@ static const char *save_file(void) {
 }
 
 bool runSaved;
-char runLabel[96];
+char runLabel[96], runShort[24];
+
+int run_gems(int mode, int goldTotal, int kills, int bossKills, int area, int dun, bool won, bool gemsBuff) {
+    int gems = mode == MODE_DOOM ? goldTotal / 2 + kills / 3 + bossKills * 35 + (dun - 1) * 50
+                                 : goldTotal / 2 + kills / 3 + bossKills * 40 + area * 25 + (won ? 250 : 0);
+    return gemsBuff ? gems * 5 / 4 : gems;
+}
 
 static const char *run_file(void) {
     static char p[520];
@@ -71,6 +77,7 @@ void run_write(void) {
     fprintf(f, "kills=%d\nbosskills=%d\nchests=%d\ntime=%.1f\n", G.kills, G.bossKills, G.chestsOpened, G.runTime);
     fprintf(f, "hp=%d\nhpmax=%d\narmor=%d\narmormax=%d\nenergy=%d\nenergymax=%d\ncrit=%d\ngold=%d\ngoldtotal=%d\ncharges=%d\n",
             P.hp, P.hpMax, P.armor, P.armorMax, P.energy, P.energyMax, P.crit, P.gold, P.goldTotal, P.skillCharges);
+    fprintf(f, "mode=%d\ndun=%d\ndroom=%d\ndchest=%d\n", G.mode, G.doomDun, G.doomRoom, G.doomChest ? 1 : 0);
     fprintf(f, "wcur=%d\n", P.wcur);
     for (int k = 0; k < P.wcount && k < 3; k++) if (P.wpn[k] >= 0) fprintf(f, "wpn=%s\n", WDEF[P.wpn[k]].name);
     for (int i = 0; i < NBUFF; i++) if (G.buffs[i] > 0) fprintf(f, "buff=%s|%d\n", buff_name(i), G.buffs[i]);
@@ -119,6 +126,10 @@ bool run_read(RunSave *r) {
         else if (!strcmp(line, "goldtotal")) r->goldTotal = iv;
         else if (!strcmp(line, "charges")) r->skillCharges = iv;
         else if (!strcmp(line, "wcur")) r->wcur = iv;
+        else if (!strcmp(line, "mode")) r->mode = iv;
+        else if (!strcmp(line, "dun")) r->dun = iv;
+        else if (!strcmp(line, "droom")) r->droom = iv;
+        else if (!strcmp(line, "dchest")) r->dchest = iv != 0;
         else if (!strcmp(line, "wpn")) { int w = find_weapon(v); if (w >= 0 && r->wcount < 3) r->wpn[r->wcount++] = w; }
         else if (!strcmp(line, "buff")) {
             char *bar = strchr(v, '|');
@@ -135,6 +146,8 @@ bool run_read(RunSave *r) {
     if (r->biome[0] < 0 || r->biome[0] > 1 || r->biome[1] < 2 || r->biome[1] > 4 || r->biome[2] < 5 || r->biome[2] > 7) return false;
     for (int k = 0; k < 3; k++) if (r->mus[k] < 0 || r->mus[k] > 2) r->mus[k] = 0;
     if (r->hpMax < 1) return false;
+    if (r->mode == MODE_DOOM && (r->dun < 1 || r->droom < 0 || r->droom > 3)) return false;
+    if (r->mode != MODE_DOOM) r->mode = MODE_RUN;
     return true;
 }
 
@@ -146,16 +159,22 @@ void run_delete(void) {
 void run_refresh(void) {
     RunSave r;
     runSaved = run_read(&r);
-    runLabel[0] = 0;
-    if (runSaved) snprintf(runLabel, sizeof runLabel, "%d-%d  %s  -  %s", r.area + 1, r.level + 1, BIOME_NAMES[r.biome[r.area]], HDEF[r.hero].name);
+    runLabel[0] = runShort[0] = 0;
+    if (!runSaved) return;
+    if (r.mode == MODE_DOOM) {
+        int next = r.droom > 2 ? 2 : r.droom;
+        snprintf(runShort, sizeof runShort, "Doom %d", r.dun);
+        snprintf(runLabel, sizeof runLabel, "DOOM %d-%d  %s  -  %s", r.dun, next + 1, BIOME_NAMES[r.biome[next]], HDEF[r.hero].name);
+    } else {
+        snprintf(runShort, sizeof runShort, "%d-%d", r.area + 1, r.level + 1);
+        snprintf(runLabel, sizeof runLabel, "%d-%d  %s  -  %s", r.area + 1, r.level + 1, BIOME_NAMES[r.biome[r.area]], HDEF[r.hero].name);
+    }
 }
 
 void run_abandon_saved(void) {
     RunSave r;
     if (run_read(&r)) {
-        int gems = r.goldTotal / 2 + r.kills / 3 + r.bossKills * 40 + r.area * 25;
-        if (r.buffs[B_GEMS] > 0) gems = gems * 5 / 4;
-        SD.gems += gems;
+        SD.gems += run_gems(r.mode, r.goldTotal, r.kills, r.bossKills, r.area, r.dun, false, r.buffs[B_GEMS] > 0);
         SD.runs++;
         SD.kills += r.kills;
         save_write();
@@ -166,7 +185,7 @@ void run_abandon_saved(void) {
 void save_write(void) {
     FILE *f = fopen(save_file(), "w");
     if (!f) return;
-    fprintf(f, "gems=%d\nruns=%d\nwins=%d\nkills=%d\nbest=%d\nhero=%d\nunlocked=%u\n", SD.gems, SD.runs, SD.wins, SD.kills, SD.bestDepth, SD.hero, SD.unlocked);
+    fprintf(f, "gems=%d\nruns=%d\nwins=%d\nkills=%d\nbest=%d\nbestdoom=%d\nhero=%d\nunlocked=%u\n", SD.gems, SD.runs, SD.wins, SD.kills, SD.bestDepth, SD.bestDoom, SD.hero, SD.unlocked);
     fprintf(f, "found=");
     for (size_t i = 0; i < sizeof SD.found; i++) fprintf(f, "%02x", SD.found[i]);
     fprintf(f, "\nmusic=%d\nsfx=%d\nshake=%d\nfull=%d\nautomelee=%d\nfps=%d\n", (int)roundf(SV.volMusic * 100), (int)roundf(SV.volSfx * 100), SV.shake, SV.fullscreen, SV.autoMelee, SV.showFps);
@@ -190,6 +209,7 @@ void save_read(void) {
         else if (!strcmp(line, "wins")) SD.wins = iv;
         else if (!strcmp(line, "kills")) SD.kills = iv;
         else if (!strcmp(line, "best")) SD.bestDepth = iv;
+        else if (!strcmp(line, "bestdoom")) SD.bestDoom = iv;
         else if (!strcmp(line, "hero")) SD.hero = iv >= 0 && iv < NHERO ? iv : 0;
         else if (!strcmp(line, "unlocked")) SD.unlocked = (unsigned)strtoul(v, NULL, 10) | 0x7;
         else if (!strcmp(line, "found")) {

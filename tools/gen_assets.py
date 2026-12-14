@@ -1619,7 +1619,108 @@ def chest(kind, opened):
         p[cx - 1, oy + lid_h - 1] = hx("fff0a0"); p[cx, oy + lid_h - 1] = hx("fff0a0")
         p[cx - 1, oy + lid_h] = trim; p[cx, oy + lid_h] = trim
     return outline(im)
-group("CHEST", [chest(k, o) for k in range(4) for o in (0, 1)], "bc")
+# ---------------------------------------------------------------- Die of Doom
+DK = hx("15111c"); DB0 = hx("241d33"); DB1 = hx("342b4a"); DB2 = hx("483e66"); DB3 = hx("625886")
+DG0 = hx("7a5420"); DG1 = hx("b8872c"); DG2 = hx("e6b84a"); DG3 = hx("fff0a0")
+DR0 = hx("1d6b34"); DR1 = hx("3fdc66"); DR2 = hx("b4ffbc")
+DW0 = hx("ece6d2"); DW1 = hx("b3aa94"); DN = hx("0c0910")
+
+def doom_skull(p, cx, y0):
+    rows = [".wwww.", "wwwwww", "wEwwEw", "wewwew", "wwnnww", ".wwww.", ".tbtb."]
+    pal = {"w": DW0, "e": DR1, "E": DR2, "n": DN, "t": DW1, "b": DN}
+    for dy, r in enumerate(rows):
+        for dx, ch in enumerate(r):
+            if ch in pal: p[cx - 3 + dx, y0 + dy] = pal[ch]
+
+def doom_rune(p, x0, y0, k):
+    glyphs = [["x.x", ".x.", "x.x"], [".x.", "xxx", ".x."], ["xx.", ".x.", ".xx"], ["x.x", "xxx", "x.."]]
+    for dy, r in enumerate(glyphs[k % 4]):
+        for dx, ch in enumerate(r):
+            if ch == "x": p[x0 + dx, y0 + dy] = DR1
+
+def doom_chest(opened):
+    W, H = 26, 20
+    im = new(W, H); p = im.load()
+    for y in range(8, H):
+        for x in range(W):
+            c = DB1
+            if y == 8: c = DB0
+            elif y == 9: c = DB2
+            elif y == H - 2: c = DB0
+            elif y == H - 1: c = DK
+            if x == 0 and y < H - 1: c = DB0 if y != 9 else DB1
+            if x == W - 1: c = DK
+            p[x, y] = c
+    if not opened:
+        for y in range(0, 8):
+            xa = 3 if y == 0 else 1 if y == 1 else 0
+            for x in range(xa, W - xa):
+                c = DB3 if y <= 1 else DB2 if y <= 3 else DB1
+                if x == xa: c = shade(c, 0.85)
+                if x == W - 1 - xa: c = shade(c, 0.6)
+                p[x, y] = c
+        for x in range(1, W - 1): p[x, 7] = DG2 if x % 4 else DG3
+        p[0, 7] = DG1; p[W - 1, 7] = DG0
+    else:
+        for y in range(0, 6):
+            xa = 1 if y == 0 else 0
+            for x in range(xa, W - xa):
+                c = DG2 if y == 0 else DB0 if y == 1 else DK
+                p[x, y] = c
+        for x in range(1, W - 1):
+            p[x, 6] = DR2 if 5 <= x <= 20 else DR1
+            p[x, 7] = DR1 if 3 <= x <= 22 else DR0
+        for x in range(0, W):
+            p[x, 8] = DG2 if x % 4 else DG3
+        p[0, 8] = DG1; p[W - 1, 8] = DG0
+    for bx in (3, 21):
+        for y in range(0, H - 1):
+            if opened and y in (6, 7, 8): continue
+            if p[bx, y][3] == 0 or p[bx + 1, y][3] == 0: continue
+            if not opened and y == 7: continue
+            p[bx, y] = DG2
+            p[bx + 1, y] = DG1
+        for ry in ((2, 11, 15) if not opened else (2, 11, 15)):
+            p[bx, ry] = DG3
+    for (cx, dirx) in ((0, 1), (W - 1, -1)):
+        for k in range(3):
+            p[cx + dirx * k, H - 1] = DG1
+            p[cx, H - 1 - k] = DG1
+        p[cx, H - 1] = DG0
+    doom_skull(p, 13, 10)
+    if not opened:
+        for y in range(5, 10):
+            for x in range(11, 15): p[x, y] = DG2 if y < 9 else DG1
+        p[12, 6] = DG3; p[13, 6] = DG3
+        p[12, 8] = DN; p[13, 8] = DN
+    doom_rune(p, 6, 12, 0); doom_rune(p, 17, 12, 1)
+    return outline(im)
+
+def doom_dais():
+    W, H = 48, 28
+    im = new(W, H); p = im.load()
+    for y in range(H):
+        for x in range(W):
+            d = ((x - (W - 1) / 2) / (W / 2)) ** 2 + ((y - (H - 1) / 2) / (H / 2)) ** 2
+            if d <= 1.0:
+                c = DB0 if d > 0.86 else DB2 if d > 0.8 else DB1
+                ang = math.atan2(y - (H - 1) / 2, (x - (W - 1) / 2) * H / W)
+                if 0.5 < d < 0.6 and int((ang + 3.2) * 5) % 3 != 0: c = DR1
+                if 0.6 <= d < 0.64: c = DK
+                if 0.16 < d < 0.22: c = DR2
+                if d <= 0.16: c = hx("1a2a20")
+                p[x, y] = c
+    return outline(im)
+
+def doom_brazier(f):
+    top = [["....a....", "...aba...", "..abcba..", "..bcccb.."], ["...a.....", "...aba.a.", "..abcba..", "..bcccb.."]][f]
+    rows = top + [".kgggggk.", "..kgggk..", "...kgk...", "....k....", "....k....", "....k....", "...kkk...", "..kkkkk.."]
+    pal = {"a": DR1, "b": hx("7dff96"), "c": DR2, "g": DG1, "k": DB2}
+    return outline(ascii_img(rows, pal))
+
+group("CHEST", [chest(k, o) for k in range(4) for o in (0, 1)] + [doom_chest(False), doom_chest(True)], "bc")
+group("DOOMDAIS", [doom_dais()], None, None)
+group("DOOMFIRE", [doom_brazier(0), doom_brazier(1)], "bc")
 
 def statue(col, emblem):
     rows = [

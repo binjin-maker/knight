@@ -98,16 +98,26 @@ static void boss_death(Enemy *e) {
     rooms[ri].state = 2;
     room_lock(ri, false);
     Vector2 c = room_center(ri);
-    chest_add(CH_BOSS, (Vector2){c.x - 24, c.y + 10}, ri);
-    for (int i = 0; i < MAX_PROP; i++)
-        if (!props[i].on) { props[i] = (Prop){true, PR_PORTAL, 1, 0, ri, {c.x + 24, c.y + 10}, 0, false}; break; }
+    int ar = doom_arena_of(ri);
+    if (ar >= 0) {
+        G.doomRoom = ar + 1;
+        G.doomChest = true;
+        doom_reward(ri, true);
+    } else {
+        chest_add(CH_BOSS, (Vector2){c.x - 24, c.y + 10}, ri);
+        for (int i = 0; i < MAX_PROP; i++)
+            if (!props[i].on) { props[i] = (Prop){true, PR_PORTAL, 1, 0, ri, {c.x + 24, c.y + 10}, 0, false}; break; }
+    }
     coins_burst(e->pos, 14 + G.area * 6);
     energy_burst(e->pos, 10);
     pickup_add(PK_HP_L, (Vector2){e->pos.x + 10, e->pos.y}, 0);
-    music_play(MU_TRACK(curBiome, (G.musShift[G.area] + G.level + 1) % 3), 2.0f);
+    music_play(MU_TRACK(curBiome, (G.musShift[G.area] + G.level + 1 + (ar > 0 ? ar : 0)) % 3), 2.0f);
     sfx(S_fanfare, 0.7f, 1.f);
-    ui_banner("GUARDIAN DEFEATED", "a portal has opened");
+    if (ar == 2) ui_banner("DUNGEON CLEARED", "loot the Doom chest, then dive deeper");
+    else if (ar >= 0) ui_banner("GUARDIAN DEFEATED", "a Doom chest has appeared");
+    else ui_banner("GUARDIAN DEFEATED", "a portal has opened");
     G.bossIdx = -1;
+    if (ar >= 0) run_write();
 }
 
 void kill_enemy(Enemy *e) {
